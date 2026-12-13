@@ -62,8 +62,10 @@ internal fun Context.refreshWidgets() {
 internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDateTime.now(zone), id: Int = 0): RemoteViews {
     val prefs = schedulePrefs
     val home = prefs.getString("selected",null).orEmpty()
-    val today = studyDate(now.toLocalDate())
-    val scope = "$home/${now.toLocalDate()}/"
+    val today = widgetDate(now, prefs.getInt("widgetHour", -1))
+    val compact = prefs.getBoolean("widgetCompact", false)
+    val teachers = prefs.getBoolean("widgetTeacher", false)
+    val scope = "$home/${now.toLocalDate()}/" + if (prefs.getInt("widgetHour", -1) >= 0) "$today/" else ""
     val selected = prefs.getString(dayKey(id),null)?.takeIf { it.startsWith(scope) }
         ?.substringAfterLast('/')?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     var target = today
@@ -145,7 +147,9 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                     val height = if (portrait) maximum else minimum
                     val scale = resources.configuration.fontScale.coerceAtLeast(1f)
                     val available = height - 58 - 35 * scale
-                    val count = (available / maxOf(32f, 20 * scale + 6)).toInt().coerceIn(1,14)
+                    val rowHeight = maxOf(if (compact) 26f else 32f,
+                        ((if (compact) 17 else 20) + (if (teachers) 16 else 0)) * scale + (if (compact) 0 else 6))
+                    val count = (available / rowHeight).toInt().coerceIn(1,14)
                     val visible = minOf(count,lessons.length())
                     for (i in 0 until visible) {
                         val entry = lessons.getJSONObject(i)
@@ -154,6 +158,16 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                         val row = RemoteViews(packageName, R.layout.widget_pair)
                         row.setTextViewText(R.id.pair_number,entry.getString("number"))
                         row.setTextViewText(R.id.pair_subject,mark + entry.getString("subject").pairWording())
+                        if (compact) {
+                            row.setViewPadding(R.id.pair_row, 0, 0, 0, 0)
+                            row.setTextViewTextSize(R.id.pair_subject, android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
+                        }
+                        val teacher = entry.optString("details").split(" · ").filter { it != room }.joinToString(" · ")
+                        if (teachers && teacher.isNotBlank()) {
+                            row.setViewVisibility(R.id.pair_teacher, View.VISIBLE)
+                            row.setTextViewText(R.id.pair_teacher, teacher)
+                            row.setTextColor(R.id.pair_teacher, colors.onSurfaceVariant.toArgb())
+                        }
                         row.setTextViewText(R.id.pair_room,room)
                         row.tint(R.id.pair_number, if (mark.isEmpty()) colors.surfaceContainerHighest.toArgb() else colors.tertiaryContainer.toArgb())
                         row.setTextColor(R.id.pair_number, when {
@@ -180,8 +194,10 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
         else target.format(dayFormat)
         launch.putExtra("openGroup",home).putExtra("openDate",target.toEpochDay())
     }
-    view.setInt(R.id.widget_root,"setBackgroundResource",if (dark) R.drawable.widget_dark else R.drawable.widget_bg)
-    view.tint(R.id.widget_root,colors.surfaceContainerLow.toArgb())
+    view.setImageViewResource(R.id.widget_surface, if (dark) R.drawable.widget_dark else R.drawable.widget_bg)
+    if (Build.VERSION.SDK_INT >= 31) view.setColorStateList(R.id.widget_surface, "setImageTintList",
+        ColorStateList.valueOf(colors.surfaceContainerLow.toArgb()))
+    view.setInt(R.id.widget_surface, "setImageAlpha", prefs.getInt("widgetOpacity",100).coerceIn(35,100) * 255 / 100)
     view.tint(R.id.widget_group,colors.primary.toArgb())
     view.setTextViewText(R.id.widget_group,home.ifBlank { "Пары КБП" })
     view.setTextColor(R.id.widget_group,if (Build.VERSION.SDK_INT >= 31) colors.onPrimary.toArgb() else 0xff113f40.toInt())

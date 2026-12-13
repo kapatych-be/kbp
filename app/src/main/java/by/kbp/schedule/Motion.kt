@@ -21,6 +21,7 @@ internal object ScheduleMotion {
 
 @Composable
 internal fun Modifier.screenEntrance(screen: Any): Modifier {
+    if (LocalLite.current) return this
     val progress = remember(screen) {
         Animatable(if (ValueAnimator.areAnimatorsEnabled()) 0f else 1f)
     }
@@ -32,6 +33,7 @@ internal fun Modifier.screenEntrance(screen: Any): Modifier {
 
 @Composable
 internal fun Modifier.pressFeedback(source: MutableInteractionSource): Modifier {
+    if (LocalLite.current) return this
     val pressed by source.collectIsPressedAsState()
     val scale = animateFloatAsState(
         if (pressed) .97f else 1f,

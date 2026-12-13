@@ -22,7 +22,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -135,8 +134,7 @@ private fun Example(page: Int) {
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("Л-591", Modifier.weight(1f), style = type.headlineSmall, fontWeight = FontWeight.Bold)
                         IconToggleButton(checked = pinned, onCheckedChange = { pinned = it }) {
-                            Icon(painterResource(if (pinned) R.drawable.star_filled else R.drawable.star_outline),
-                                "Закрепить в примере", tint = c.primary)
+                            PinIcon(pinned, "Закрепить в примере")
                         }
                     }
                     Hint(if (pinned) "Так выглядит закреплённая группа" else "Попробуйте нажать на звезду")

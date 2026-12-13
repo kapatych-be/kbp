@@ -8,6 +8,16 @@ import org.json.*
 import java.time.LocalDate
 import kotlinx.coroutines.*
 
+// Shared by the picker, timetable, imports and background jobs. Never retain a WebView.
+internal object ScheduleScript {
+    @Volatile private var source: String? = null
+
+    fun read(context: android.content.Context): String = source ?: synchronized(this) {
+        source ?: context.assets.open("read.js").bufferedReader().use { it.readText() }
+            .also { source = it }
+    }
+}
+
 internal const val CHECK_NOTICE = "Сайт КБП не завершил проверку браузера. Попробуйте позже или откройте сайт в браузере."
 internal const val DATA_NOTICE = "Сайт не вернул полное расписание этой группы."
 
@@ -41,12 +51,15 @@ internal class OnlineRefresh(
     private val context = view.context.applicationContext
     private val prefs = context.schedulePrefs
     private val version = prefs.getLong("revision:$url",0L)
+    private val began = android.os.SystemClock.elapsedRealtime()
     private var stopped = false
     private var retry = 0
     private var pageGeneration = 0
     private var lastError = "Сайт КБП не ответил вовремя."
-    private val script = context.assets.open("read.js").bufferedReader().use { it.readText() } +
-        "\nif (document.readyState === 'complete') readSchedule()"
+    private val script = parsing.async(Dispatchers.IO) {
+        runCatching { ScheduleScript.read(context) +
+            "\nif (document.readyState === 'complete') readSchedule()" }.getOrNull()
+    }
 
     fun start() {
         view.settings.apply {
@@ -71,6 +84,12 @@ internal class OnlineRefresh(
     private fun finish(message: String?) {
         if (stopped) return
         cancel()
+        val now = System.currentTimeMillis()
+        val editor = prefs.edit().putLong("lastQuery", now)
+            .putLong("lastDuration", android.os.SystemClock.elapsedRealtime() - began)
+            .putString("lastStatus", (group ?: "Список групп") + " · " + (message ?: "Доступен"))
+        if (message == null && group != null) editor.putLong("lastSync", now)
+        editor.apply()
         complete(message)
     }
 
@@ -129,7 +148,16 @@ internal class OnlineRefresh(
 
     private fun inspect(page: String, generation: Int, attempt: Int) {
         if (stopped || generation != pageGeneration || page != view.url) return
-        view.evaluateJavascript(script) { raw ->
+        parsing.launch {
+            val js = script.await()
+            if (stopped || generation != pageGeneration || page != view.url) return@launch
+            if (js == null) return@launch finish("Не удалось прочитать обработчик расписания.")
+            evaluate(js, page, generation, attempt)
+        }
+    }
+
+    private fun evaluate(js: String, page: String, generation: Int, attempt: Int) {
+        view.evaluateJavascript(js) { raw ->
             if (stopped || generation != pageGeneration || page != view.url) return@evaluateJavascript
             parsing.launch {
                 val parsed = withContext(Dispatchers.Default) {

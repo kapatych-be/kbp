@@ -32,8 +32,14 @@ internal fun Context.saveDirectory(links: JSONObject): Boolean {
         if (oldByUrl[url] == name) continue
         val from = name?.let { previous.optString(it) }?.takeIf { it.isNotBlank() }
         for (prefix in keys) edit.putString(prefix + url, from?.let { prefs.getString(prefix + it, null) })
-        edit.remove("lastOnline:$url").remove("attempt:$url").putLong("revision:$url", System.nanoTime())
+        edit.remove("attemptJob:$url").remove("lastOnline:$url").remove("attempt:$url").putLong("revision:$url", System.nanoTime())
     }
+    for (removed in oldNames.filterNot { links.has(it) }) {
+        edit.remove("history:$removed").remove("unread:$removed")
+        for (type in listOf("replace", "cancel", "week")) edit.remove("alert:$removed:$type")
+    }
+    edit.putString("recent", prefs.getString("recent", "").orEmpty().lines()
+        .filter { links.has(it) }.joinToString("\n"))
     if (home != null && !links.has(home)) edit.remove("selected")
     if (subscriptions.isNotEmpty()) {
         saveSubscriptions(subscriptions.filterKeys { links.has(it) }.mapValues { links.getString(it.key) })

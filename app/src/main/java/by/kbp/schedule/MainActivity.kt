@@ -3,8 +3,9 @@ package by.kbp.schedule
 import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.pager.*
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -93,24 +94,50 @@ class MainActivity : ComponentActivity() {
             }
             var dynamic by remember { mutableStateOf(prefs.getBoolean("dynamicColors", prefs.getBoolean("introduced", false))) }
             val colors = remember(dark, dynamic) { scheduleColors(dark, dynamic) }
-            MaterialTheme(colorScheme = colors) {
-                var welcome by rememberSaveable { mutableStateOf(!prefs.getBoolean("introduced", false)) }
-                var help by rememberSaveable { mutableStateOf(false) }
-                Surface(Modifier.fillMaxSize()) {
-                    val choosePalette: (Boolean) -> Unit = { enabled ->
-                        dynamic = enabled
-                        prefs.edit().putBoolean("dynamicColors", enabled).apply()
-                        refreshWidgets()
+            var lite by remember { mutableStateOf(lightweight()) }
+            DisposableEffect(Unit) {
+                val listener = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) lite = lightweight()
+                }
+                lifecycle.addObserver(listener)
+                onDispose { lifecycle.removeObserver(listener) }
+            }
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    val cutoff = System.currentTimeMillis() - 86_400_000L
+                    for (folder in listOf("updates", "shared-schedules")) {
+                        java.io.File(cacheDir, folder).listFiles()?.filter { it.isFile && it.lastModified() < cutoff }
+                            ?.forEach { it.delete() }
                     }
-                    if (!welcome) Schedule(theme, dynamic, choosePalette, { choice ->
-                        theme = choice
-                        prefs.edit().putString("theme", choice).apply()
-                        refreshWidgets()
-                    }) { help = true }
-                    if (welcome || help) Introduction(help, prefs.contains("selected"), dynamic, choosePalette) {
-                        prefs.edit().putBoolean("introduced", true).putBoolean("dynamicColors", dynamic).apply()
-                        welcome = false
-                        help = false
+                }
+            }
+            CompositionLocalProvider(LocalLite provides lite) {
+                MaterialTheme(colorScheme = paletteTransition(colors)) {
+                    var welcome by rememberSaveable { mutableStateOf(!prefs.getBoolean("introduced", false)) }
+                    var whatsNew by rememberSaveable {
+                        mutableStateOf(!welcome && prefs.getInt("seenVersion", 1) < BuildConfig.VERSION_CODE)
+                    }
+                    if (whatsNew) WhatsNew {
+                        prefs.edit().putInt("seenVersion", BuildConfig.VERSION_CODE).apply()
+                        whatsNew = false
+                    }
+                    var help by rememberSaveable { mutableStateOf(false) }
+                    Surface(Modifier.fillMaxSize()) {
+                        val choosePalette: (Boolean) -> Unit = { enabled ->
+                            dynamic = enabled
+                            prefs.edit().putBoolean("dynamicColors", enabled).apply()
+                            refreshWidgets()
+                        }
+                        if (!welcome) Schedule(theme, dynamic, choosePalette, { choice ->
+                            theme = choice
+                            prefs.edit().putString("theme", choice).apply()
+                            refreshWidgets()
+                        }) { help = true }
+                        if (welcome || help) Introduction(help, prefs.contains("selected"), dynamic, choosePalette) {
+                            prefs.edit().putInt("seenVersion", BuildConfig.VERSION_CODE).putBoolean("introduced", true).putBoolean("dynamicColors", dynamic).apply()
+                            welcome = false
+                            help = false
+                        }
                     }
                 }
             }
@@ -135,6 +162,12 @@ class MainActivity : ComponentActivity() {
         var requestedGroup by rememberSaveable { mutableStateOf("") }
         var query by rememberSaveable { mutableStateOf("") }
         var choosing by rememberSaveable { mutableStateOf(!groups.has(group)) }
+        val pickerGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        var pickerLetter by rememberSaveable { mutableStateOf("") }
+        var pickerHasParent by rememberSaveable { mutableStateOf(false) }
+        var returnToPicker by rememberSaveable { mutableStateOf(false) }
+        var previousWeeks by remember { mutableStateOf<JSONArray?>(null) }
+        var previousStamp by remember { mutableStateOf<String?>(null) }
         var reload by remember { mutableIntStateOf(0) }
         val url = if (choosing) HOME + "?q=" else groups.optString(group)
         var subscriptions by remember { mutableStateOf(prefs.subscriptions(groups)) }
@@ -162,14 +195,17 @@ class MainActivity : ComponentActivity() {
             subscriptions = prefs.subscriptions(groups)
             active = alertsAllowed()
         }
+        val tick = selectionTick()
         fun toggleHome() {
+            tick()
             homeGroup = if (homeGroup == group) "" else group
             prefs.edit().putString("selected", homeGroup.takeIf { it.isNotBlank() }).apply()
             refreshWidgets()
         }
         fun selectGroup(name: String) {
+            previousWeeks = null
+            returnToPicker = true
             group = name
-            query = ""
             choosing = false
         }
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -201,10 +237,9 @@ class MainActivity : ComponentActivity() {
                             }) { Text("Отключить") }
                         }
                     }
-                    Text("Сообщим об изменениях на ближайший учебный день и следующую неделю после первой загрузки с сайта.",
-                        Modifier.padding(top = 8.dp))
+                    AlertFilters(alertGroup)
                     Text("Расход заряда", Modifier.padding(top = 18.dp), fontWeight = FontWeight.SemiBold)
-                    Text("Приложение не работает постоянно. Android запускает проверку примерно раз в 30 минут при наличии сети. При низком заряде проверка откладывается.",
+                    Text("Приложение не работает постоянно. Проверяем чаще утром и вечером, реже ночью и при экономии заряда. Точное время выбирает Android.",
                         Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
                     if (!active && (watching || Build.VERSION.SDK_INT < 33 || prefs.contains("permissionAsked"))) TextButton(onClick = {
                         startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -280,7 +315,9 @@ class MainActivity : ComponentActivity() {
             prefs.registerOnSharedPreferenceChangeListener(listener)
             onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
+        LaunchedEffect(choosing, group) { if (!choosing) prefs.noteGroup(group) }
         var today by remember { mutableStateOf(LocalDate.now(zone)) }
+        val openedOn = rememberSaveable { today.toEpochDay() }
         DisposableEffect(Unit) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) today = LocalDate.now(zone)
@@ -316,7 +353,6 @@ class MainActivity : ComponentActivity() {
                 reload++
             }
         }
-        val script = remember { assets.open("read.js").bufferedReader().use { it.readText() } }
         val source = file
         val imported = source != null
         val connectivity = remember { getSystemService(ConnectivityManager::class.java) }
@@ -341,6 +377,14 @@ class MainActivity : ComponentActivity() {
             } else if (online && offline) {
                 offline = false
                 if (!imported) { manualRefresh = true; reload++ }
+            }
+        }
+        var lastDay by remember { mutableStateOf(today) }
+        LaunchedEffect(today) {
+            if (today != lastDay) {
+                lastDay = today
+                refreshWidgets()
+                if (online && !imported && !loading) { manualRefresh = true; reload++ }
             }
         }
         // Returning to a long-lived activity must also revalidate the cached schedule.
@@ -412,8 +456,7 @@ class MainActivity : ComponentActivity() {
                     loading = false
                 }
             } else {
-                AndroidView(factory = { browser }, modifier = Modifier.fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing))
+                // Online parsing only needs the DOM, just like ScheduleJob.
                 if (!imported) {
                     DisposableEffect(browser) {
                         if (!choosing) prefs.edit().putLong("attempt:$url", System.currentTimeMillis()).apply()
@@ -434,6 +477,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 } else {
+                    AndroidView(factory = { browser }, modifier = Modifier.size(1.dp))
                     DisposableEffect(browser) {
                         onDispose { browser.destroy() }
                     }
@@ -460,8 +504,10 @@ class MainActivity : ComponentActivity() {
                             return@LaunchedEffect
                         }
                         // Parse as inert HTML. Never navigate to the file or execute its scripts.
-                        val js = script + "\nreadSchedule(new DOMParser().parseFromString(" +
-                            JSONObject.quote(html) + ", 'text/html'))"
+                        val js = withContext(Dispatchers.IO) {
+                            ScheduleScript.read(applicationContext) + "\nreadSchedule(new DOMParser().parseFromString(" +
+                                JSONObject.quote(html) + ", 'text/html'))"
+                        }
                         val job = coroutineContext[kotlinx.coroutines.Job]!!
                         browser.evaluateJavascript(js) { raw ->
                             if (!job.isActive || !loading) return@evaluateJavascript
@@ -496,8 +542,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        androidx.activity.compose.BackHandler(choosing && group.isNotEmpty() && groups.has(group)) {
-            choosing = false
+        fun openPicker() {
+            pickerHasParent = weeks.length() > 0
+            previousWeeks = weeks.takeIf { it.length() > 0 }
+            previousStamp = updated
+            choosing = true
         }
         if (directoryNotice.isNotEmpty()) {
             AlertDialog(onDismissRequest = { directoryNotice = "" },
@@ -507,7 +556,9 @@ class MainActivity : ComponentActivity() {
                 dismissButton = { TextButton(onClick = { directoryNotice = "" }) { Text("Закрыть") } })
         }
         val releases = remember { SnackbarHostState() }
-        ReleaseCheck(online, releases)
+        var releasePanel by rememberSaveable { mutableStateOf(false) }
+        ReleaseCheck(online, releases) { releasePanel = true }
+        if (releasePanel) GitHubSheet(online, autoCheck = true) { releasePanel = false }
         val feedback = remember(cache,reload) { SnackbarHostState() }
         fun refreshFromGesture() {
             if (loading) return
@@ -523,17 +574,48 @@ class MainActivity : ComponentActivity() {
             }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.safeDrawing),contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 16.dp).screenEntrance(choosing)) {
-                var panel by rememberSaveable(cache) { mutableStateOf("") }
+            var panel by rememberSaveable(cache) { mutableStateOf("") }
+            var dense by remember { mutableStateOf(prefs.getBoolean("dense", false)) }
+            var sharing by remember(cache) { mutableStateOf(false) }
+            var menu by remember(cache) { mutableStateOf(false) }
+            val canReturn = choosing && pickerHasParent && group.isNotEmpty() && groups.has(group)
+            val openDate = intent.getLongExtra("openDate", -1L).takeIf {
+                it > 0 && today.toEpochDay() == openedOn && intent.getStringExtra("openGroup") == group
+            }?.let { LocalDate.ofEpochDay(it) }
+            val selection = rememberSelection(group, today)
+
+            val goBack = {
+                if (choosing) choosing = false else {
+                    returnToPicker = false
+                    pickerHasParent = false
+                    choosing = true
+                }
+            }
+            BackPreview(choosing,
+                enabled = (canReturn || !choosing && (returnToPicker || weeks.length() == 0)) &&
+                    !alertDialog && !testing && !menu && panel.isEmpty() && directoryNotice.isEmpty(),
+                back = goBack,
+                previous = {
+                    Text(if (choosing) group else "Группы КБП", Modifier.padding(vertical = 14.dp),
+                        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (choosing) {
+                        val saved = previousWeeks
+                        if (saved != null) {
+                            Freshness(previousStamp, true)
+                            WeekView(saved, today, previousStamp, openDate, selection, false, {}, group, dense, false, preview = true) {}
+                        }
+                    } else {
+                        GroupPicker(groups, homeGroup, query, {}, {}, pickerGrid, pickerLetter, {})
+                    }
+                }
+            ) {
                 when (panel) {
+                    "diagnostics" -> Diagnostics { panel = "" }
                     "github" -> GitHubSheet(online) { panel = "" }
                     "theme" -> ThemeDialog(theme, onTheme, dynamic, onDynamic) { panel = "" }
                     "history" -> HistoryDialog(group) { panel = "" }
                     "widget" -> WidgetDialog(homeGroup) { panel = "" }
                 }
-                var dense by remember { mutableStateOf(prefs.getBoolean("dense", false)) }
-                var sharing by remember(cache) { mutableStateOf(false) }
-                var menu by remember(cache) { mutableStateOf(false) }
                 val openFile = { picker.launch(arrayOf("text/html","application/xhtml+xml")) }
                 val openSite = {
                     runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
@@ -542,7 +624,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (choosing) {
-                        if (group.isNotEmpty() && groups.has(group)) {
+                        if (canReturn) {
                             IconButton(onClick = { choosing = false }) { Glyph("Назад", -1) }
                         }
                         Text("Группы КБП", style = MaterialTheme.typography.headlineMedium,
@@ -550,7 +632,7 @@ class MainActivity : ComponentActivity() {
                     } else {
                         Column(Modifier.weight(1f)) {
                             Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Сменить группу") {
-                                choosing = true
+                                openPicker()
                             }, verticalAlignment = Alignment.CenterVertically) {
                                 Text(group, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                                 Spacer(Modifier.width(6.dp))
@@ -563,8 +645,7 @@ class MainActivity : ComponentActivity() {
                         val pinned = group == homeGroup
                         val label = if (pinned) "Убрать из «Моя группа»" else "Сделать моей группой"
                         IconToggleButton(checked = pinned, onCheckedChange = { toggleHome() }) {
-                            Icon(androidx.compose.ui.res.painterResource(
-                                if (pinned) R.drawable.star_filled else R.drawable.star_outline), label)
+                            PinIcon(pinned, label)
                         }
                     }
                     if (groups.has(alertGroup)) IconButton(onClick = { alertDialog = true }) {
@@ -597,6 +678,8 @@ class MainActivity : ComponentActivity() {
                             if (BuildConfig.RELEASES_REPO.isNotBlank())
                                 DropdownMenuItem(text = { Text("GitHub и обновления") },
                                     onClick = { menu = false; panel = "github" })
+                            DropdownMenuItem(text = { Text("Диагностика") },
+                                onClick = { menu = false; panel = "diagnostics" })
                             DropdownMenuItem(text = { Text("Открыть сайт КБП") },
                                 onClick = { menu = false; openSite() })
                         }
@@ -612,23 +695,20 @@ class MainActivity : ComponentActivity() {
                 if (choosing) {
                     PullToRefreshBox(pulled && loading, ::refreshFromGesture, Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxSize()) {
-                            GroupPicker(groups, homeGroup, query, { query = it }, ::selectGroup)
+                            GroupPicker(groups, homeGroup, query, { query = it }, ::selectGroup,
+                                pickerGrid, pickerLetter, { pickerLetter = it })
                         }
                     }
                 } else {
                     if (weeks.length() == 0) {
-                        val cancel = { choosing = true }
-                        androidx.activity.compose.BackHandler(enabled = !alertDialog, onBack = cancel)
+                        val cancel = { openPicker() }
                         if (loading) {
                             key(cache,reload) { ScheduleLoading(imported, cancel) }
                         } else {
                             NoSchedule(!online, imported, error, { file = null; manualRefresh = true; reload++ }, openFile, openSite)
                         }
                     } else key(group) {
-                        val openDate = intent.getLongExtra("openDate", -1L).takeIf {
-                            it > 0 && intent.getStringExtra("openGroup") == group
-                        }?.let { LocalDate.ofEpochDay(it) }
-                        WeekView(weeks, today, updated, openDate, pulled && loading, ::refreshFromGesture,
+                        WeekView(weeks, today, updated, openDate, selection, pulled && loading, ::refreshFromGesture,
                             group, dense, sharing) { sharing = false }
                     }
                 }
@@ -639,11 +719,26 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// A predictive preview can enter and leave composition without changing the selection.
+private class WeekSelection(
+    val title: MutableState<String?>,
+    val day: MutableIntState,
+    val changes: MutableState<Boolean>
+)
+
+@Composable
+private fun rememberSelection(group: String, today: LocalDate): WeekSelection {
+    val title = rememberSaveable(group, today) { mutableStateOf<String?>(null) }
+    val day = rememberSaveable(group, today) { mutableIntStateOf(-1) }
+    val changes = rememberSaveable(group) { mutableStateOf(true) }
+    return remember(title, day, changes) { WeekSelection(title, day, changes) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: String?, openDate: LocalDate?,
-                                 refreshing: Boolean, refresh: () -> Unit, group: String,
-                                 dense: Boolean, sharing: Boolean, shared: () -> Unit) {
+                                 selection: WeekSelection, refreshing: Boolean, refresh: () -> Unit, group: String,
+                                 dense: Boolean, sharing: Boolean, preview: Boolean = false, shared: () -> Unit) {
     if (weeks.length() == 0) return
     val target = studyDate(today)
     val starts = remember(weeks, updated) {
@@ -653,130 +748,52 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
         List(weeks.length()) { weekStart(weeks.getJSONObject(it).optString("title"),anchor) }
     }
     val preferred = preferredWeek(starts,target)
-    var selectedOn by rememberSaveable { mutableStateOf(today.toEpochDay()) }
-    val requested = openDate?.let { preferredWeek(starts,it) } ?: -1
-    var manualTitle by rememberSaveable { mutableStateOf(weeks.optJSONObject(requested)?.optString("title")) }
-    var day by rememberSaveable {
-        mutableIntStateOf((if (requested >= 0) openDate!! else target).dayOfWeek.value - 1)
-    }
-    LaunchedEffect(today) {
-        if (selectedOn != today.toEpochDay()) {
-            manualTitle = null
-            day = target.dayOfWeek.value - 1
-            selectedOn = today.toEpochDay()
+    val requested = openDate?.let { preferredWeek(starts, it) } ?: -1
+    var manualTitle by selection.title
+    var day by selection.day
+    val selectedDay = if (day >= 0) day else (if (requested >= 0) openDate!! else target).dayOfWeek.value - 1
+    val initialWeek = (0 until weeks.length()).firstOrNull {
+        weeks.getJSONObject(it).optString("title") == manualTitle
+    } ?: if (requested >= 0 && manualTitle == null) requested else preferred.coerceAtLeast(0)
+    val pager = rememberPagerState(initialPage = initialWeek) { weeks.length() }
+    val scope = rememberCoroutineScope()
+    val tick = selectionTick()
+    var showChanges by selection.changes
+    val page = remember(weeks) { SchedulePages(weeks) }
+    val lite = LocalLite.current
+    fun selectWeek(i: Int) {
+        if (i in 0 until weeks.length()) scope.launch {
+            if (lite) pager.scrollToPage(i) else pager.animateScrollToPage(i, animationSpec = ScheduleMotion.calendar())
         }
     }
-    val current = (0 until weeks.length()).firstOrNull {
-        weeks.getJSONObject(it).optString("title") == manualTitle
-    } ?: preferred.coerceAtLeast(0)
-    fun selectWeek(i: Int) {
-        if (i in 0 until weeks.length()) manualTitle = weeks.getJSONObject(i).optString("title")
+    LaunchedEffect(weeks, today) {
+        if (pager.settledPage != initialWeek) pager.scrollToPage(initialWeek)
+        snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
+            if (settled in 0 until weeks.length()) {
+                manualTitle = weeks.getJSONObject(settled).optString("title")
+                tick()
+            }
+        }
     }
-    val days = weeks.getJSONObject(current).getJSONArray("days")
-    val index = day.coerceAtMost(days.length()-1)
-    var showChanges by rememberSaveable { mutableStateOf(true) }
-    val page = remember(weeks) { SchedulePages(weeks) }
-    val changedDays = page.changes(current)
-    val rows = page.rows(current, index, showChanges)
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val title = weeks.getJSONObject(current).optString("title").ifBlank { "Неделя ${current+1}" }
-    val start = starts[current]
     val rowPadding = if (dense) 2.dp else if (LocalConfiguration.current.screenHeightDp <= 820) 5.dp else 10.dp
     val compact = LocalConfiguration.current.screenHeightDp < 510 || scale > 1.5f
     val weekdays = listOf("Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье")
 
-    val weekSwipe = Modifier.pointerInput(current,weeks) {
-        var offset = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { offset = 0f },
-            onHorizontalDrag = { _, amount -> offset += amount },
-            onDragEnd = {
-                if (offset > 40.dp.toPx()) selectWeek(current - 1)
-                if (offset < -40.dp.toPx()) selectWeek(current + 1)
-            }
-        )
-    }
-    val calendar: @Composable () -> Unit = {
-            Surface(modifier = weekSwipe, shape = MaterialTheme.shapes.extraLarge, color = colors.primary) {
-                Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { selectWeek(current - 1) }, enabled = current > 0) {
-                            Glyph("Предыдущая неделя", -1)
-                        }
-                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clickable(
-                            enabled = preferred >= 0, onClickLabel = "Вернуться к текущей дате"
-                        ) { manualTitle = null; day = target.dayOfWeek.value - 1 }, contentAlignment = Alignment.Center) {
-                            Text(title, style = type.titleMedium,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        }
-                        IconButton(onClick = { selectWeek(current + 1) }, enabled = current < weeks.length()-1) {
-                            Glyph("Следующая неделя", 1)
-                        }
-                    }
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val cell = maxOf(48.dp * scale, maxWidth / days.length())
-                        val scroll = rememberScrollState()
-                        val sizePx = with(LocalDensity.current) { cell.roundToPx() }
-                        val indicator = animateFloatAsState(index.toFloat(),
-                            animationSpec = ScheduleMotion.calendar(), label = "Выбранный день")
-                        val overflow = 48.dp * scale * days.length() > maxWidth
-                        if (overflow) LaunchedEffect(index, sizePx, scroll.viewportSize) {
-                            val left = index * sizePx
-                            val right = left + sizePx
-                            val destination = when {
-                                left < scroll.value -> left
-                                right > scroll.value + scroll.viewportSize -> right - scroll.viewportSize
-                                else -> return@LaunchedEffect
-                            }
-                            scroll.animateScrollTo(destination, ScheduleMotion.calendar())
-                        }
-                        // Do not consume week swipes when all dates fit, even if rounding adds a pixel.
-                        Box(Modifier.horizontalScroll(scroll, enabled = overflow)) {
-                            // Only move the highlight layer. Calendar text and borders stay cached.
-                            Box(Modifier.matchParentSize()) {
-                                val shape = MaterialTheme.shapes.large
-                                Spacer(Modifier.width(cell).fillMaxHeight().graphicsLayer {
-                                    translationX = indicator.value * sizePx
-                                }.padding(1.dp).background(colors.onPrimary.copy(alpha = .12f), shape)
-                                    .border(1.5.dp, colors.onPrimary, shape))
-                            }
-                            Row {
-                                repeat(days.length()) { i ->
-                                    val selected = index == i
-                                    val date = start?.plusDays(i.toLong())
-                                    val label = listOfNotNull(weekdays[i], date?.format(dayFormat),
-                                        if (date == today) "Сегодня" else null,
-                                        if (changedDays[i]) "Есть замены" else null).joinToString(", ")
-                                    Box(Modifier.width(cell).heightIn(min = 48.dp)
-                                        .selectable(selected, interactionSource = null, indication = null,
-                                            role = Role.Tab, onClick = { day = i })
-                                        .semantics { contentDescription = label },
-                                        contentAlignment = Alignment.Center) {
-                                        Column(Modifier.clearAndSetSemantics {}.padding(top = 6.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center) {
-                                            Text(days.getJSONObject(i).getString("name"), style = type.labelMedium)
-                                            if (date != null) Text(date.dayOfMonth.toString(), style = type.titleLarge,
-                                                fontWeight = FontWeight.Medium)
-                                            Row(Modifier.height(6.dp),verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                if (date == today) Spacer(Modifier.size(4.dp).background(LocalContentColor.current,CircleShape))
-                                                if (changedDays[i]) Spacer(Modifier.size(14.dp,3.dp)
-                                                    .background(LocalContentColor.current,CircleShape))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
     val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = context.schedulePrefs
+    val unseen = remember(weeks, group, selectedDay, pager.settledPage) {
+        prefs.getStringSet("unread:$group", emptySet()).orEmpty()
+    }
     LaunchedEffect(sharing) {
         if (sharing) {
+            val current = pager.settledPage.coerceIn(0, weeks.length() - 1)
+            val index = selectedDay.coerceIn(0, 5)
+            val rows = page.rows(current, index, showChanges)
+            val start = starts[current]
+            val title = weeks.getJSONObject(current).optString("title")
             val date = start?.plusDays(index.toLong())
             val dayLabel = date?.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", java.util.Locale.forLanguageTag("ru")))
                 ?: "${weekdays[index]} · $title"
@@ -791,103 +808,220 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
             } finally { shared() }
         }
     }
-    val dayHeader: @Composable () -> Unit = {
-        val count = rows.count { it.first }
-        val status = when {
-            !changedDays[index] -> " · Замен нет"
-            !showChanges -> " · Без замен"
-            else -> ""
-        }
-        val heading: @Composable () -> Unit = {
-            Column {
-                Text(weekdays[index], style = type.titleLarge, fontWeight = FontWeight.Bold)
-                Text(pairCount(count) + status, style = type.bodyMedium, color = colors.onSurfaceVariant)
+    HorizontalPager(
+        state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 16.dp,
+        flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = ScheduleMotion.calendar())
+    ) { current ->
+        Column(Modifier.fillMaxSize()) {
+            val days = weeks.getJSONObject(current).getJSONArray("days")
+            val index = selectedDay.coerceAtMost(days.length()-1)
+            val changedDays = page.changes(current)
+            val rows = page.rows(current, index, showChanges)
+            val title = weeks.getJSONObject(current).optString("title").ifBlank { "Неделя ${current+1}" }
+            val start = starts[current]
+            val pending = remember(unseen, start, index) {
+                val prefix = "${start?.plusDays(index.toLong())}/"
+                unseen.filter { it.startsWith(prefix) }.map { it.substringAfter('/') }.toSet()
             }
-        }
-        val toggle: @Composable () -> Unit = {
-            Row(Modifier.heightIn(min = 48.dp).toggleable(showChanges, role = Role.Switch,
-                onValueChange = { showChanges = it }), verticalAlignment = Alignment.CenterVertically) {
-                Text("Замены", style = type.labelLarge)
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = showChanges, onCheckedChange = null)
-            }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp,bottom = 6.dp)) {
-            if (maxWidth < 290.dp * scale) Column { heading(); toggle() }
-            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { heading() }
-                toggle()
-            }
-        }
-    }
-    if (!compact) dayHeader()
-    // A day has only a handful of pairs. Reuse row slots across dates.
-    val listState = key(current, index) { rememberScrollState() }
-    PullToRefreshBox(refreshing, refresh, Modifier.weight(1f).fillMaxWidth()) {
-        Column(Modifier.fillMaxSize().then(weekSwipe).verticalScroll(listState).padding(bottom = 12.dp)) {
-            if (compact) {
-                calendar()
-                dayHeader()
-            }
-            if (preferred < 0) {
-                Text("Нет данных на ${target.format(DateTimeFormatter.ofPattern("dd.MM"))}. Открыта сохранённая неделя.",
-                    style = type.bodySmall, color = colors.onSurfaceVariant)
-            }
-            if (rows.isEmpty()) {
-                Text("В этот день пар нет", Modifier.padding(vertical = 24.dp))
-            }
-            rows.forEachIndexed { i, row ->
-                val (subject, details, room, added, before) = row.entry
-                val number = row.number.toString()
-                val teacher = remember(details, room) {
-                    if (room.isEmpty()) details else details.split(" · ").filterNot { it == room }.joinToString(" · ")
+            if (!preview && showChanges && pending.isNotEmpty() && pager.settledPage == current) {
+                LaunchedEffect(weeks, index, current) {
+                    delay(2000)
+                    if (context is ComponentActivity && context.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
+                    val key = "unread:$group"
+                    val left = prefs.getStringSet(key, emptySet()).orEmpty() -
+                        pending.map { "${start?.plusDays(index.toLong())}/$it" }.toSet()
+                    prefs.edit().putStringSet(key, left).apply()
                 }
-                if (i > 0 && row.first) HorizontalDivider(Modifier.padding(start = 48.dp),color = colors.outlineVariant)
-                var expanded by rememberSaveable(title,index,number,before) { mutableStateOf(false) }
-                val action = if (!added) Modifier else Modifier.clickable(
-                    onClickLabel = if (expanded) "Скрыть исходную пару" else "Показать исходную пару"
-                ) { expanded = !expanded }.semantics { stateDescription = if (expanded) "Раскрыто" else "Свёрнуто" }
-                Column(Modifier.fillMaxWidth().then(action).heightIn(min = if (dense && !added) 38.dp else 48.dp).padding(vertical = rowPadding)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!row.first) Spacer(Modifier.width((if (dense) 28.dp else 36.dp) * scale))
-                        else Surface(shape = CircleShape,
-                            color = if (added) colors.tertiaryContainer else colors.surfaceContainerHigh) {
-                            Box(Modifier.size((if (dense) 28.dp else 36.dp) * scale), contentAlignment = Alignment.Center) {
-                                Text(number, style = type.titleMedium, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            if (added) Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Замена", style = type.labelMedium, color = colors.tertiary, fontWeight = FontWeight.Bold)
-                                CompositionLocalProvider(LocalContentColor provides colors.tertiary) {
-                                    Glyph("", if (expanded) 5 else 0, 16)
+            }
+            val calendar: @Composable () -> Unit = {
+                    Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.primary) {
+                        Column(Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { selectWeek(current - 1) }, enabled = current > 0) {
+                                    Glyph("Предыдущая неделя", -1)
+                                }
+                                Box(Modifier.weight(1f).heightIn(min = 48.dp).clickable(
+                                    enabled = preferred >= 0, onClickLabel = "Вернуться к текущей дате"
+                                ) {
+                                    if (current == preferred && index != target.dayOfWeek.value - 1) tick()
+                                    day = target.dayOfWeek.value - 1
+                                    selectWeek(preferred)
+                                }, contentAlignment = Alignment.Center) {
+                                    Text(title, style = type.titleMedium,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                }
+                                IconButton(onClick = { selectWeek(current + 1) }, enabled = current < weeks.length()-1) {
+                                    Glyph("Следующая неделя", 1)
                                 }
                             }
-                            Text(subject, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.SemiBold)
-                            if (teacher.isNotBlank()) Text(teacher, style = if (dense) type.bodySmall else type.bodyMedium, color = colors.onSurfaceVariant)
-                            if (scale > 1.3f && room.isNotBlank()) Text("Ауд. $room", color = colors.onSurfaceVariant)
-                        }
-                        if (room.isNotBlank() && scale <= 1.3f) {
-                            Column(Modifier.padding(start = 8.dp).widthIn(max = 86.dp),
-                                horizontalAlignment = Alignment.End) {
-                                if (!dense) Text("ауд.", style = type.labelSmall, color = colors.onSurfaceVariant)
-                                Text(room, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.Bold)
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                val cell = maxOf(48.dp * scale, maxWidth / days.length())
+                                val scroll = rememberScrollState()
+                                val sizePx = with(LocalDensity.current) { cell.roundToPx() }
+                                val indicator = animateFloatAsState(index.toFloat(),
+                                    animationSpec = ScheduleMotion.calendar(), label = "Выбранный день")
+                                val overflow = 48.dp * scale * days.length() > maxWidth
+                                if (overflow) LaunchedEffect(index, sizePx, scroll.viewportSize) {
+                                    val left = index * sizePx
+                                    val right = left + sizePx
+                                    val destination = when {
+                                        left < scroll.value -> left
+                                        right > scroll.value + scroll.viewportSize -> right - scroll.viewportSize
+                                        else -> return@LaunchedEffect
+                                    }
+                                    scroll.animateScrollTo(destination, ScheduleMotion.calendar())
+                                }
+                                // Do not consume week swipes when all dates fit, even if rounding adds a pixel.
+                                Box(Modifier.horizontalScroll(scroll, enabled = overflow)) {
+                                    // Only move the highlight layer. Calendar text and borders stay cached.
+                                    Box(Modifier.matchParentSize()) {
+                                        val shape = MaterialTheme.shapes.large
+                                        Spacer(Modifier.width(cell).fillMaxHeight().graphicsLayer {
+                                            translationX = indicator.value * sizePx
+                                        }.padding(1.dp).background(colors.onPrimary.copy(alpha = .12f), shape)
+                                            .border(1.5.dp, colors.onPrimary, shape))
+                                    }
+                                    Row {
+                                        repeat(days.length()) { i ->
+                                            val selected = index == i
+                                            val date = start?.plusDays(i.toLong())
+                                            val fresh = unseen.any { it.startsWith("$date/") }
+                                            val label = listOfNotNull(weekdays[i], date?.format(dayFormat),
+                                                if (date == today) "Сегодня" else null,
+                                                if (fresh) "Новые изменения" else null,
+                                                if (changedDays[i]) "Есть замены" else null).joinToString(", ")
+                                            Box(Modifier.width(cell).heightIn(min = 48.dp)
+                                                .selectable(selected, interactionSource = null, indication = null,
+                                                    role = Role.Tab, onClick = { if (selectedDay != i) { tick(); day = i } })
+                                                .semantics { contentDescription = label },
+                                                contentAlignment = Alignment.Center) {
+                                                Column(Modifier.clearAndSetSemantics {}.padding(top = 6.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center) {
+                                                    Text(days.getJSONObject(i).getString("name") + if (fresh) " •" else "",
+                                                        style = type.labelMedium)
+                                                    if (date != null) Text(date.dayOfMonth.toString(), style = type.titleLarge,
+                                                        fontWeight = FontWeight.Medium)
+                                                    Row(Modifier.height(6.dp),verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        if (date == today) Spacer(Modifier.size(4.dp).background(LocalContentColor.current,CircleShape))
+                                                        if (changedDays[i]) Spacer(Modifier.size(14.dp,3.dp)
+                                                            .background(LocalContentColor.current,CircleShape))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                    if (added) AnimatedVisibility(visible = expanded) {
-                        Text(if (before.isBlank()) "Раньше в это время пары не было" else "Было · $before",
-                            Modifier.padding(start = (if (dense) 28.dp else 36.dp) * scale + 12.dp, top = 6.dp),
-                            style = type.bodyMedium, color = colors.tertiary)
+            }
+            val dayHeader: @Composable () -> Unit = {
+                val count = rows.count { it.first }
+                val status = when {
+                    !changedDays[index] -> " · Замен нет"
+                    !showChanges -> " · Без замен"
+                    else -> ""
+                }
+                val heading: @Composable () -> Unit = {
+                    Column {
+                        Text(weekdays[index], style = type.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(pairCount(count) + status, style = type.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                }
+                val toggle: @Composable () -> Unit = {
+                    Row(Modifier.heightIn(min = 48.dp).toggleable(showChanges, role = Role.Switch,
+                        onValueChange = { tick(); showChanges = it }), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Замены", style = type.labelLarge)
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = showChanges, onCheckedChange = null)
+                    }
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp,bottom = 6.dp)) {
+                    if (maxWidth < 290.dp * scale) Column { heading(); toggle() }
+                    else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { heading() }
+                        toggle()
                     }
                 }
             }
+            if (!compact) dayHeader()
+            // A day has only a handful of pairs. Reuse row slots across dates.
+            val listState = key(current, index) { rememberScrollState() }
+            PullToRefreshBox(refreshing, refresh, Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize().verticalScroll(listState).padding(bottom = 12.dp)) {
+                    if (compact) {
+                        calendar()
+                        dayHeader()
+                    }
+                    if (preferred < 0) {
+                        Text("Нет данных на ${target.format(DateTimeFormatter.ofPattern("dd.MM"))}. Открыта сохранённая неделя.",
+                            style = type.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                    if (showChanges) for (slot in pending.filter { id -> rows.none { it.number.toString() == id } }) {
+                        Text("Новое · $slot-я пара отменена", color = colors.tertiary, style = type.labelLarge)
+                    }
+                    if (rows.isEmpty()) {
+                        Text("В этот день пар нет", Modifier.padding(vertical = 24.dp))
+                    }
+                    key(title, index) {
+                        AnimatedPairs(rows) { i, row ->
+                            val (subject, details, room, added, before) = row.entry
+                            val number = row.number.toString()
+                            val teacher = remember(details, room) {
+                                if (room.isEmpty()) details else details.split(" · ").filterNot { it == room }.joinToString(" · ")
+                            }
+                            if (i > 0 && row.first) HorizontalDivider(Modifier.padding(start = 48.dp),color = colors.outlineVariant)
+                            var expanded by rememberSaveable(title,index,number,before) { mutableStateOf(false) }
+                            val action = if (!added) Modifier else Modifier.clickable(
+                                onClickLabel = if (expanded) "Скрыть исходную пару" else "Показать исходную пару"
+                            ) { expanded = !expanded }.semantics { stateDescription = if (expanded) "Раскрыто" else "Свёрнуто" }
+                            Column(Modifier.fillMaxWidth().then(action).heightIn(min = if (dense && !added) 38.dp else 48.dp).padding(vertical = rowPadding)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!row.first) Spacer(Modifier.width((if (dense) 28.dp else 36.dp) * scale))
+                                    else Surface(shape = CircleShape,
+                                        color = if (added) colors.tertiaryContainer else colors.surfaceContainerHigh) {
+                                        Box(Modifier.size((if (dense) 28.dp else 36.dp) * scale), contentAlignment = Alignment.Center) {
+                                            Text(number, style = type.titleMedium, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        if (showChanges && number in pending && row.first)
+                                            Text("Новое", color = colors.primary, style = type.labelLarge)
+                                        if (added) Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("Замена", style = type.labelMedium, color = colors.tertiary, fontWeight = FontWeight.Bold)
+                                            CompositionLocalProvider(LocalContentColor provides colors.tertiary) {
+                                                Glyph("", if (expanded) 5 else 0, 16)
+                                            }
+                                        }
+                                        Text(subject, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        if (teacher.isNotBlank()) Text(teacher, style = if (dense) type.bodySmall else type.bodyMedium, color = colors.onSurfaceVariant)
+                                        if (scale > 1.3f && room.isNotBlank()) Text("Ауд. $room", color = colors.onSurfaceVariant)
+                                    }
+                                    if (room.isNotBlank() && scale <= 1.3f) {
+                                        Column(Modifier.padding(start = 8.dp).widthIn(max = 86.dp),
+                                            horizontalAlignment = Alignment.End) {
+                                            if (!dense) Text("ауд.", style = type.labelSmall, color = colors.onSurfaceVariant)
+                                            Text(room, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                if (added) AnimatedVisibility(visible = expanded) {
+                                    Text(if (before.isBlank()) "Раньше в это время пары не было" else "Было · $before",
+                                        Modifier.padding(start = (if (dense) 28.dp else 36.dp) * scale + 12.dp, top = 6.dp),
+                                        style = type.bodyMedium, color = colors.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!compact) {
+                calendar()
+                Spacer(Modifier.height(8.dp))
+            }
         }
-    }
-    if (!compact) {
-        calendar()
-        Spacer(Modifier.height(8.dp))
     }
 }
 

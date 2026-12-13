@@ -145,17 +145,18 @@ internal fun WidgetDialog(home: String, close: () -> Unit) {
     val context = LocalContext.current
     val manager = AppWidgetManager.getInstance(context)
     var manual by remember { mutableStateOf(!manager.isRequestPinAppWidgetSupported) }
+    var preview by remember { mutableIntStateOf(0) }
     SettingsSheet("Виджет расписания", close) {
         if (home.isNotBlank()) {
             Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer,
                 MaterialTheme.shapes.extraLarge).padding(14.dp)) {
-                AndroidView(factory = { ctx ->
+                key(preview) { AndroidView(factory = { ctx ->
                     val options = Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,222) }
                     ctx.widgetViews(options).apply(ctx,android.widget.FrameLayout(ctx)).apply {
                         setOnClickListener(null)
                         isClickable = false
                     }
-                }, modifier = Modifier.fillMaxWidth().height(222.dp))
+                }, modifier = Modifier.fillMaxWidth().height(222.dp)) }
             }
         }
         Text(when {
@@ -163,6 +164,7 @@ internal fun WidgetDialog(home: String, close: () -> Unit) {
             manual -> "Удерживайте свободное место на рабочем столе, откройте «Виджеты» и выберите «Пары КБП»."
             else -> "Нажмите на виджет, чтобы открыть расписание $home. Растяните его на рабочем столе, чтобы видеть больше пар."
         }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        WidgetOptions { preview++ }
         val pin = home.isNotBlank() && !manual
         Button(onClick = {
             if (!pin || runCatching { manager.requestPinAppWidget(ComponentName(context,ScheduleWidget::class.java),null,null) }

@@ -109,8 +109,8 @@ internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, 
     val anchor = time?.let { runCatching { LocalDateTime.parse(it,stamp).toLocalDate() }.getOrNull() }
     val prior = if (old != null && anchor != null) plan(old, anchor) else null
     val current = if (prior != null) plan(data, today) else emptyMap()
+    val delta = if (prior == null) emptyList() else differences(prior, current)
     if (prior != null) {
-        val delta = differences(prior, current)
         if (delta.isNotEmpty()) {
             val history = JSONArray()
             for (change in delta.take(100)) {
@@ -123,12 +123,21 @@ internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, 
         }
     }
     return commit@{
+        if (delta.isNotEmpty()) {
+            val pending = prefs.getStringSet("unread:$group", emptySet()).orEmpty()
+                .filter { it.substringBefore('/') >= today.toString() }.toMutableSet()
+            delta.filter { !it.date.isBefore(today) }.forEach { pending.add("${it.date}/${it.slot}") }
+            editor.putStringSet("unread:$group", pending)
+        }
         if (transferValidated) ScheduleSnapshot.publishValidated(encoded, data)
         editor.putString(url,encoded).putString("time:$url",saved)
             .putLong("lastOnline:$url",System.currentTimeMillis()).putLong("revision:$url",System.nanoTime()).apply()
         if (prefs.getString("selected",null) == group) refreshWidgets()
         if (prior == null || prefs.subscriptions()[group] != url || !alertsAllowed()) return@commit saved
-        val updates = changes(prior, current, today)
+        val updates = changes(prior, current, today).filter {
+            it.allowedBy(today, prefs.getBoolean("alert:$group:replace", true),
+                prefs.getBoolean("alert:$group:cancel", true), prefs.getBoolean("alert:$group:week", true))
+        }
         updates.groupBy { it.date == studyDate(today.plusDays(1)) }.forEach { (next, entries) ->
             val id = if (next) 1 else 2
             val date = entries.first().date
@@ -192,6 +201,8 @@ class ScheduleJob : JobService() {
         val battery = getSystemService(BatteryManager::class.java)
         if (!battery.isCharging && battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..15)
             return false
+        val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
+        val interval = intervalMinutes(LocalDateTime.now(zone).hour, saver) * 60_000L
         val queue = schedulePrefs.subscriptions().entries.sortedBy {
             schedulePrefs.getLong("attemptJob:${it.value}",0L)
         }.iterator()
@@ -200,7 +211,9 @@ class ScheduleJob : JobService() {
                 val (group,url) = queue.next()
                 if (!allowed(url) || schedulePrefs.subscriptions()[group] != url) continue
                 val now = System.currentTimeMillis()
-                if (now - schedulePrefs.getLong("lastOnline:$url",0L) in 0L until 600_000L) continue
+                val last = maxOf(schedulePrefs.getLong("lastOnline:$url",0L),
+                    schedulePrefs.getLong("attemptJob:$url",0L))
+                if (now - last in 0L until interval) continue
                 val view = runCatching { WebView(this) }.getOrNull() ?: return false
                 browser = view
                 schedulePrefs.edit().putLong("attemptJob:$url",now).apply()

@@ -7,7 +7,6 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -22,7 +21,7 @@ import org.json.JSONObject
 @Composable
 internal fun AlertIcon(enabled: Boolean, label: String) {
     val ink = LocalContentColor.current
-    Canvas(Modifier.size(24.dp).semantics { contentDescription = label }) {
+    Canvas(Modifier.size(24.dp).iconMotion(enabled, bell = true).semantics { contentDescription = label }) {
         val u = size.width / 24f
         val bell = Path().apply {
             moveTo(4*u,17*u)
@@ -42,23 +41,25 @@ private fun normalize(text: String) = text.filter(Char::isLetterOrDigit).upperca
 
 @Composable
 internal fun GroupPicker(groups: JSONObject, selected: String, query: String,
-                         onQuery: (String) -> Unit, onSelect: (String) -> Unit) {
+                         onQuery: (String) -> Unit, onSelect: (String) -> Unit,
+                         grid: LazyGridState, letter: String, onLetter: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val prefs = androidx.compose.ui.platform.LocalContext.current.schedulePrefs
+    val recent = remember(groups, selected) {
+        prefs.getString("recent", "").orEmpty().lines().filter { it != selected && groups.has(it) }.take(4)
+    }
     val names = remember(groups) { groups.keys().asSequence().sorted().toList() }
     val letters = remember(names) { names.map { it.takeWhile(Char::isLetter) }.distinct() }
-    var letter by rememberSaveable { mutableStateOf("") }
     val matches = remember(names,query,letter) {
         val token = normalize(query)
         names.filter { it.startsWith(letter) && normalize(it).contains(token) }
     }
-    val grid = rememberLazyGridState()
-    LaunchedEffect(query,letter) { grid.scrollToItem(0) }
-    OutlinedTextField(query, { letter = ""; onQuery(it) },
+    OutlinedTextField(query, { grid.requestScrollToItem(0); onLetter(""); onQuery(it) },
         Modifier.fillMaxWidth().padding(bottom = 6.dp),
         leadingIcon = { Glyph("Поиск",3) }, placeholder = { Text("Название или номер группы") },
         shape = CircleShape, singleLine = true,
-        trailingIcon = if (query.isBlank()) null else {{ IconButton(onClick = { onQuery("") }) { Glyph("Очистить поиск",4) } }})
+        trailingIcon = if (query.isBlank()) null else {{ IconButton(onClick = { grid.requestScrollToItem(0); onQuery("") }) { Glyph("Очистить поиск",4) } }})
     LazyVerticalGrid(columns = GridCells.Adaptive(98.dp * scale), state = grid,
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(top = 8.dp,bottom = 24.dp)) {
@@ -76,10 +77,18 @@ internal fun GroupPicker(groups: JSONObject, selected: String, query: String,
                 }
             }
         }
+        if (query.isEmpty() && letter.isBlank() && recent.isNotEmpty()) item(key = "recent", span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                Text("Недавние", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (name in recent) FilledTonalButton({ onSelect(name) }) { Text(name) }
+                }
+            }
+        }
         if (query.isEmpty()) item(key = "filter",span = { GridItemSpan(maxLineSpan) }) {
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (listOf("") + letters).forEach { prefix ->
-                    Surface(selected = prefix == letter, onClick = { letter = prefix }, shape = CircleShape,
+                    Surface(selected = prefix == letter, onClick = { grid.requestScrollToItem(0); onLetter(prefix) }, shape = CircleShape,
                         color = if (letter == prefix) colors.primary else colors.surface) {
                         Box(Modifier.sizeIn(minWidth = 48.dp,minHeight = 48.dp).padding(horizontal = 10.dp),
                             contentAlignment = Alignment.Center) {

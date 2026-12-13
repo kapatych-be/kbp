@@ -32,6 +32,18 @@ class DirectoryTest {
         assertEquals(mapOf("Л-691" to url(1)),prefs.subscriptions())
         assertEquals("Л-491",prefs.getString("selected",null))
     }
+    @Test fun cleanOnlyRemovedGroups() {
+        prefs.noteGroup("Л-591")
+        prefs.noteGroup("Л-491")
+        prefs.edit().putString("history:Л-491","[]").putString("history:Л-591","[]")
+            .putStringSet("unread:Л-491",setOf("2026-12-14/1")).apply()
+        assertTrue(context.saveDirectory(directory("Л-791","Л-691","Л-591")))
+        assertEquals("Л-591",prefs.getString("recent",null))
+        assertTrue(prefs.contains("history:Л-591"))
+        assertFalse(prefs.contains("history:Л-491"))
+        assertFalse(prefs.contains("unread:Л-491"))
+    }
+
     @Test fun graduationAndReassignedIds() {
         assertTrue(context.saveDirectory(directory("Л-791","Л-691","Л-591")))
         assertFalse(prefs.contains("selected"))
