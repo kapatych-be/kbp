@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="Arial, sans-serif">
+  <title>Пары КБП — расписание и замены для Android</title>
+  <rect width="1280" height="640" fill="#0B2D2E"/>
+  <circle cx="1120" cy="480" r="481" fill="#113F40"/>
+  <circle cx="1058" cy="430" r="368" fill="none" stroke="#46706C" stroke-width="2"/>
+  <g transform="translate(82 74)">
+    <rect width="102" height="102" rx="33" fill="#1B5151"/>
+    <g transform="translate(-22 -22) scale(1.35)">
+<path fill="#FFDB80" fill-rule="evenodd" d="M31 38Q31 34 35 34H52V51H31Z"/>
+<path fill="#C57C15" fill-rule="evenodd" d="M56 34H73Q77 34 77 38V51H56Z"/>
+<path fill="#C57C15" fill-rule="evenodd" d="M31 55H52V81Q31 71 31 55Z"/>
+<path fill="#FFDB80" fill-rule="evenodd" d="M56 55H77Q77 71 56 81ZM58 63L61 60L64 63L71 56L74 59L64 69Z"/>
+<path fill="#FFF9EC" fill-rule="evenodd" d="M39 30A3 3 0 0 1 45 30V39A3 3 0 0 1 39 39ZM63 30A3 3 0 0 1 69 30V39A3 3 0 0 1 63 39Z"/>
+    </g>
+  </g>
+  <text x="76" y="306" font-size="102" font-weight="bold" fill="#FFF8E8">Пары КБП</text>
+  <g fill="#D8E8E4" font-size="38">
+    <text x="82" y="391">Расписание и замены</text>
+    <text x="82" y="442">для вашей группы</text>
+  </g>
+  <text x="82" y="557" fill="#FFDB80" font-size="28" font-weight="bold">Android 8.0+</text>
+  <g transform="translate(692 48)" fill="#162322">
+    <rect width="512" height="544" rx="48" fill="#FFFCF5"/>
+    <text x="34" y="64" font-size="34" font-weight="bold">Л-591</text>
+    <path d="M455 30L461 43L476 45L465 55L468 70L455 63L442 70L445 55L434 45L449 43Z" fill="#113F40"/>
+    <text x="34" y="121" font-size="28" font-weight="bold">Понедельник</text>
+    <text x="34" y="151" font-size="20" fill="#40504E">7 пар</text>
+    <text x="316" y="130" font-size="20">Замены</text>
+    <rect x="408" y="105" width="68" height="36" rx="18" fill="#113F40"/>
+    <circle cx="457" cy="123" r="13" fill="#fff"/>
+    <g transform="translate(0 191)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#E2E7E0"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">1</text>
+      <text x="90" y="7" font-weight="bold">Основы торговли</text>
+      <text x="476" y="7" text-anchor="end">301</text>
+    </g>
+    <g transform="translate(0 242)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#E2E7E0"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">2</text>
+      <text x="90" y="7" font-weight="bold">Основы торговли</text>
+      <text x="476" y="7" text-anchor="end">301</text>
+    </g>
+    <g transform="translate(0 293)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#FFDB80"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">3</text>
+      <text x="90" y="7" font-weight="bold">Астрономия</text>
+      <text x="476" y="7" text-anchor="end">301</text>
+      <text x="422" y="6" text-anchor="end" font-size="16" fill="#805000">Замена</text>
+    </g>
+    <g transform="translate(0 344)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#FFDB80"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">4</text>
+      <text x="90" y="7" font-weight="bold">Астрономия</text>
+      <text x="476" y="7" text-anchor="end">301</text>
+      <text x="422" y="6" text-anchor="end" font-size="16" fill="#805000">Замена</text>
+    </g>
+    <g transform="translate(0 395)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#E2E7E0"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">5</text>
+      <text x="90" y="7" font-weight="bold">Организация логистики</text>
+      <text x="476" y="7" text-anchor="end">301</text>
+    </g>
+    <g transform="translate(0 446)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#E2E7E0"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">6</text>
+      <text x="90" y="7" font-weight="bold">Физкультура</text>
+      <text x="476" y="7" text-anchor="end">23</text>
+    </g>
+    <g transform="translate(0 497)" font-size="20">
+      <circle cx="54" cy="0" r="19" fill="#FFDB80"/>
+      <text x="54" y="7" text-anchor="middle" font-weight="bold">7</text>
+      <text x="90" y="7" font-weight="bold">Организация логистики</text>
+      <text x="476" y="7" text-anchor="end">301</text>
+      <text x="422" y="6" text-anchor="end" font-size="16" fill="#805000">Замена</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<a href="?page=stable&cat=group&id=15">Тест-15</a>
+<table>
+<tr><th colspan="3">Первая неделя</th></tr>
+<tr><th>№</th><th>Пн</th><th>Вт</th></tr>
+<tr><td class="number">1</td><td>
+<div class="pair removed"><span class="subject">Отмена</span></div>
+<div class="pair added"><span class="subject">Алгебра</span><span class="place">302</span></div>
+<div class="pair"><span class="subject">Физика</span></div>
+</td><td><div class="empty-pair"></div></td></tr>
+</table>
+<script src="../app/src/main/assets/read.js"></script>
+<script>
+const data = readSchedule()
+const days = data.weeks[0].days
+const [a,b] = days[0].lessons
+document.body.innerText = data.groups['Тест-15'].endsWith('id=15') &&
+  days[0].lessons.length === 2 && a.subject === 'Алгебра' && a.added &&
+  a.details === '302' && b.subject === 'Физика' && days[1].lessons.length === 0
+  ? 'PASS' : 'FAIL'
+</script>

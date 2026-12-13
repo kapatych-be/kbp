@@ -1,0 +1,129 @@
+package by.kbp.schedule
+
+import android.content.ContextWrapper
+import android.os.Bundle
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.*
+import org.junit.Assert.*
+import java.time.LocalDateTime
+
+class ExtrasDeviceTest {
+    private val inst = InstrumentationRegistry.getInstrumentation()
+    private val context = object : ContextWrapper(inst.targetContext) {
+        override fun getSharedPreferences(name: String, mode: Int) = super.getSharedPreferences("extras-test",mode)
+    }
+    private val prefs = context.schedulePrefs
+    private val url = HOME + "?page=stable&cat=group&id=28"
+    private val sample get() = JSONArray(context.assets.open("sample28.json").bufferedReader().use { it.readText() })
+    @Before fun init() { prefs.edit().clear().apply() }
+    @After fun clear() { prefs.edit().clear().apply() }
+
+    @Test fun onlineSnapshotReusedUntilContentChanges() {
+        val data = sample
+        assertTrue(validWeeks(data))
+        context.prepareOnline("Л-591", url, data, transferValidated = true).invoke()
+        val json = prefs.getString(url, null)!!
+        assertSame(data, ScheduleSnapshot.read(json))
+        assertNull(ScheduleSnapshot.read("[]"))
+        assertNull(ScheduleSnapshot.read("{"))
+        val changed = sample
+        changed.getJSONObject(0).put("title", "Новое расписание")
+        assertEquals("Новое расписание", ScheduleSnapshot.read(changed.toString())!!
+            .getJSONObject(0).getString("title"))
+        assertEquals(json, ScheduleSnapshot.read(json).toString())
+    }
+
+    @Test fun snapshotReadCost() {
+        val json = sample.toString()
+        val cached = requireNotNull(ScheduleSnapshot.read(json))
+        fun medianUs(block: () -> Unit): Long {
+            repeat(10) { block() }
+            return List(51) { kotlin.system.measureNanoTime { block() } }.sorted()[25] / 1000
+        }
+        val parse = medianUs { check(validWeeks(JSONArray(json))) }
+        val reuse = medianUs { check(ScheduleSnapshot.read(json) === cached) }
+        android.util.Log.i("SnapshotCost", "median us: parse=$parse reuse=$reuse")
+    }
+
+    @Test fun weekNavigationReusesRowsAndSeparatesReplacements() {
+        val pages = SchedulePages(sample)
+        val monday = pages.rows(0, 0, true)
+        assertTrue(pages.changes(0)[0])
+        assertFalse(pages.changes(1).any { it })
+        assertSame(pages.rows(1, 0, true), pages.rows(1, 0, false))
+        assertNotSame(monday, pages.rows(0, 0, false))
+        assertSame(monday, pages.rows(0, 0, true))
+        assertNotSame(monday, SchedulePages(sample).rows(0, 0, true))
+    }
+
+    @Test fun roomChangeAndCancellationWithoutAddedFlag() {
+        val weeks = sample
+        val week = weeks.getJSONObject(0)
+        val original = week.getJSONArray("original")
+        val days = week.getJSONArray("days")
+        for (i in 0..5) days.getJSONObject(i).put("lessons", JSONArray(original.getJSONArray(i).toString()))
+        days.getJSONObject(0).getJSONArray("lessons").getJSONObject(0).put("room", "777")
+        days.getJSONObject(1).getJSONArray("lessons").remove(0)
+        assertArrayEquals(booleanArrayOf(true, true, false, false, false, false), SchedulePages(weeks).changes(0))
+    }
+
+    @Test fun fullDayImage() {
+        val row = PairEntry("Основы права","Петров П. П. · 216","216",false,"")
+        val list = (1..9).map { PairRow(it,row.copy(added = it == 3),true) }
+        val bitmap = renderDay("Л-591","15 декабря","С учётом замен",list)
+        assertEquals(1080,bitmap.width)
+        assertTrue(bitmap.height > 1200)
+        bitmap.recycle()
+    }
+
+    @Test fun widgetAndThemes() {
+        val sunday = LocalDateTime.of(2026,12,13,16,30)
+        inst.runOnMainSync {
+            fun render() = context.widgetViews(Bundle(),sunday).apply(context,FrameLayout(context))
+            assertTrue(render().findViewById<TextView>(R.id.widget_body).text.contains("звезду"))
+            prefs.edit().putString("selected","Л-591").putString("theme","light")
+                .putString("groups",JSONObject().put("Л-591",url).toString())
+                .putString(url,sample.toString()).putString("time:$url","13.12.2026 16:00").apply()
+            prefs.edit().putString("widgetDay:77","Л-591/2026-12-13/2026-12-15").apply()
+            val next = context.widgetViews(Bundle(),sunday,77).apply(context,FrameLayout(context))
+            assertTrue(next.findViewById<TextView>(R.id.widget_title).text.contains("15 декабря"))
+            val reset = context.widgetViews(Bundle(),sunday.plusDays(1),77).apply(context,FrameLayout(context))
+            assertTrue(reset.findViewById<TextView>(R.id.widget_title).text.contains("14 декабря"))
+            val light = render()
+            assertTrue(light.findViewById<TextView>(R.id.widget_title).text.contains("14 декабря"))
+            assertTrue(light.findViewById<TextView>(R.id.pair_room).text.contains("301"))
+            prefs.edit().putString("theme","dark").apply()
+            assertNotEquals(light.findViewById<TextView>(R.id.pair_subject).currentTextColor,
+                render().findViewById<TextView>(R.id.pair_subject).currentTextColor)
+        }
+    }
+
+    @Test fun cancelledRefreshLeavesCacheAndHistoryIntact() {
+        val data = sample
+        context.acceptOnline("Л-591", url, data)
+        val before = prefs.all.toMap()
+        data.getJSONObject(0).getJSONArray("days").getJSONObject(0).getJSONArray("lessons")
+            .getJSONObject(2).put("details", "Кабинет 777")
+        // Cancellation drops the prepared commit.
+        context.prepareOnline("Л-591", url, data)
+        assertEquals(before, prefs.all)
+    }
+
+    @Test fun historyWithoutNotifications() {
+        val data = sample
+        context.acceptOnline("Л-591",url,data)
+        assertEquals(0,prefs.historyFor("Л-591").length())
+        data.getJSONObject(0).getJSONArray("days").getJSONObject(0).getJSONArray("lessons")
+            .getJSONObject(2).put("details","Кабинет 777")
+        repeat(2) { context.acceptOnline("Л-591",url,data) }
+        val history = prefs.historyFor("Л-591")
+        assertEquals(1,history.length())
+        assertTrue(history.getJSONObject(0).getString("after").contains("777"))
+        assertTrue(history.getJSONObject(0).getString("before").contains("301"))
+        assertEquals(0,prefs.historyFor("Л-592").length())
+    }
+}

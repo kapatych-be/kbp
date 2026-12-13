@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application' version '9.5.3'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
+}
+
+def releasesRepo = providers.gradleProperty("kbpReleasesRepo").orElse("kapatych-be/kbp").get().trim()
+if (releasesRepo && !(releasesRepo ==~ /[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+/) ||
+        releasesRepo.endsWith('/.') || releasesRepo.endsWith('/..')) {
+    throw new GradleException("kbpReleasesRepo must be owner/repository")
+}
+
+android {
+    namespace = 'by.kbp.schedule'
+    compileSdk = 36
+    defaultConfig {
+        minSdk = 26
+        targetSdk = 36
+        buildConfigField 'String', 'RELEASES_REPO', '"' + releasesRepo + '"'
+        versionCode = 1
+        versionName = '1.0'
+    }
+    buildFeatures { compose = true; buildConfig = true }
+}
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.8.2'
+    implementation 'androidx.compose.material3:material3-android:1.4.0'
+}
+dependencies { testImplementation 'junit:junit:4.13.2' }
+android.defaultConfig.testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.5.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.1.5'
+}

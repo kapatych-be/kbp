@@ -1,0 +1,14 @@
+local.properties
+.gradle/
+.idea/
+**/build/
+.kotlin/
+
+.DS_Store
+*.jks
+*.keystore
+keystore.properties
+/screenshots-local/
+/previews/
+/L-591-dec-2026.html
+/kbp-source.zip
