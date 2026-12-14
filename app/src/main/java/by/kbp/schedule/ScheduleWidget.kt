@@ -104,16 +104,17 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
             JSONObject(prefs.getString("groups",null) ?: assets.open("groups.json").bufferedReader().use { it.readText() })
                 .getString(home)
         }.getOrNull()
-        val snapshot = listOf("" to "time:", "backup:" to "backupTime:").firstNotNullOfOrNull { (prefix, time) ->
+        val mode = prefs.scheduleSource()
+        val snapshot = if (mode == ScheduleSource.RASP) null else listOf("" to "time:", "backup:" to "backupTime:").firstNotNullOfOrNull { (prefix, time) ->
             val saved = prefs.getString(time + url,null) ?: return@firstNotNullOfOrNull null
             val json = prefs.getString(prefix + url, null) ?: return@firstNotNullOfOrNull null
             ScheduleSnapshot.read(json)?.let { saved to it }
         }
         val backup = savedRasp(home)
-        val limited = prefs.getBoolean(DETAILS_ONLY,false)
+        val limited = mode == ScheduleSource.DETAILS
         val names = if (limited) backup?.subjectNames() else null
-        val reserve = if (snapshot == null && !limited) backup else null
-        val archive = !limited && reserve == null && snapshot == null && home == "Л-591" && url?.endsWith("id=28") == true
+        val reserve = if (snapshot == null && (mode == ScheduleSource.AUTO || mode == ScheduleSource.RASP)) backup else null
+        val archive = mode == ScheduleSource.AUTO && reserve == null && snapshot == null && home == "Л-591" && url?.endsWith("id=28") == true
         val data = snapshot?.second ?: reserve?.weeks ?: if (archive)
             JSONArray(assets.open("sample28.json").bufferedReader().use { it.readText() }) else null
         if (data != null) {

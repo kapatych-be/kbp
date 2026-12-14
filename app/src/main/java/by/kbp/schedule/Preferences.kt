@@ -126,8 +126,8 @@ internal fun Diagnostics(close: () -> Unit) {
 @Composable
 internal fun WhatsNew(close: () -> Unit) {
     SettingsSheet("Что нового в ${BuildConfig.VERSION_NAME}", close) {
-        Text("Если сайты показывают разные пары, нажмите «Сравнить», чтобы увидеть оба варианта.")
-        Text("В настройках источника можно оставить все пары и замены с kbp.by, а с rasp.kbp.by брать только названия, время и курс.")
+        Text("В настройках можно выбрать kbp.by или rasp.kbp.by для всех групп, виджета и уведомлений. Выбор сохраняется после перезапуска.")
+        Text("В автоматическом режиме разница только в названиях предметов больше не вызывает предупреждений.")
         Button(close, Modifier.fillMaxWidth()) { Text("Понятно") }
     }
 }

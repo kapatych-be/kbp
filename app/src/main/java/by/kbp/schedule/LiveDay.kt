@@ -55,10 +55,12 @@ internal fun Context.scheduleClock(widget: Boolean) {
     }
     val now = LocalDateTime.now(zone)
     val today = now.toLocalDate()
+    val mode = prefs.scheduleSource()
     val rasp = savedRasp(home)
     val day = rasp?.day(today)
     val entries = if (day == null) emptyList() else
-        (primaryToday(home,today) ?: day.getJSONArray("lessons").takeUnless { prefs.getBoolean(DETAILS_ONLY,false) })
+        (primaryToday(home,today).takeUnless { mode == ScheduleSource.RASP }
+            ?: day.getJSONArray("lessons").takeIf { mode == ScheduleSource.AUTO || mode == ScheduleSource.RASP })
             ?.entries().orEmpty()
     val minute = now.toLocalTime().toSecondOfDay()/60
     val line = Timeline(entries.map { it.getInt("number") },day?.optJSONObject("times").bells(),minute)

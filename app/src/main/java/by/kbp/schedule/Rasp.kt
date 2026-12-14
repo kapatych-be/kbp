@@ -134,7 +134,7 @@ internal data class RaspData(val weeks: JSONArray, val saved: String, val timest
     }
 }
 
-private fun Context.raspDirectory(online: Boolean, today: LocalDate): Map<String,RaspGroup> {
+internal fun Context.raspDirectory(online: Boolean, today: LocalDate): Map<String,RaspGroup> {
     val prefs = schedulePrefs
     val saved = prefs.getLong("raspIndexTime", 0)
     if (online && (prefs.getInt("raspYear",0) != academicYear(today) ||
@@ -169,18 +169,19 @@ internal fun rememberRaspDirectory(online: Boolean, today: LocalDate): Map<Strin
 }
 
 @Composable
-internal fun rememberRasp(group: String, id: String?, today: LocalDate, online: Boolean, reload: Int): RaspData? {
+internal fun rememberRasp(group: String, id: String?, today: LocalDate, online: Boolean, reload: Int, status: (Boolean, Boolean) -> Unit): RaspData? {
     val context = LocalContext.current.applicationContext
     val prefs = context.schedulePrefs
     val monday = studyDate(today).with(DayOfWeek.MONDAY)
     var result by remember(group, id, monday) { mutableStateOf<RaspData?>(null) }
     LaunchedEffect(group, id, monday, online, reload) {
-        if (id == null || group.isBlank()) return@LaunchedEffect
+        if (group.isBlank()) return@LaunchedEffect
+        status(true,false)
         val key = "rasp:$group"
         val cached = withContext(Dispatchers.IO) {
             runCatching {
                 val value = JSONObject(prefs.getString(key,null)!!)
-                require(value.getString("id") == id)
+                require(id == null || value.getString("id") == id)
                 val data = value.getJSONArray("weeks")
                 require(validWeeks(data))
                 val remaining = JSONArray()
@@ -193,17 +194,22 @@ internal fun rememberRasp(group: String, id: String?, today: LocalDate, online: 
             }.getOrNull()
         }
         result = cached
-        if (!online || cached != null && cached.weeks.length() == 2 && reload == 0 &&
-            System.currentTimeMillis() - cached.timestamp in 0L until 120_000L) return@LaunchedEffect
+        if (id == null || !online || cached != null && cached.weeks.length() == 2 && reload == 0 &&
+            System.currentTimeMillis() - cached.timestamp in 0L until 120_000L) {
+            status(false,!online || id == null)
+            return@LaunchedEffect
+        }
         val fresh = context.loadBackup(group,id,monday,cached)
         if (fresh != null) result = fresh
+        status(false,fresh == null)
     }
     return result
 }
 
-private suspend fun Context.loadBackup(group:String,id:String,monday:LocalDate,cached:RaspData?):RaspData? {
+internal suspend fun Context.loadBackup(group:String,id:String,monday:LocalDate,cached:RaspData?):RaspData? {
     val prefs = schedulePrefs
     val key = "rasp:$group"
+    val baseline = prefs.getString(key,null)
     val fresh = withContext(Dispatchers.IO) {
             val weeks = JSONArray()
             for (week in listOf(monday,monday.plusWeeks(1))) {
@@ -228,7 +234,14 @@ private suspend fun Context.loadBackup(group:String,id:String,monday:LocalDate,c
             1 -> "Загружена одна неделя"
             else -> "Не удалось обновить"
         })
-    if (fresh != null) edit.putString(key,fresh.first).putLong("raspSuccess",now)
+    if (fresh != null) {
+        val commit = if (prefs.scheduleSource() == ScheduleSource.RASP) withContext(Dispatchers.Default) {
+            prepareOnline(group,key,fresh.second.weeks,raspRaw = fresh.first)
+        } else null
+        if (prefs.getString(key,null) != baseline) return savedRasp(group)
+        if (commit != null) commit() else edit.putString(key,fresh.first)
+        edit.putLong("raspSuccess",now)
+    }
     edit.apply()
     if (fresh != null && prefs.getString("selected", null) == group) refreshWidgets()
     return fresh?.second

@@ -41,16 +41,11 @@ internal fun differencesForDay(rows: List<PairRow>, backup: RaspData, date: Loca
         val remaining = b.toMutableList()
         a.size != b.size || a.any { row ->
             val match = remaining.indexOfFirst { item ->
-                val full = norm(item.getString("subject"))
-                val short = norm(row.entry.subject)
-                var i = 0
-                for (ch in full) if (short.getOrNull(i) == ch) i++
                 val room = item.optString("room")
                 val teacher = norm(item.optString("details").spaceInitials().substringBefore(" · ").substringBefore(' '))
                 val surname = norm(row.entry.details.spaceInitials().substringBefore(" · ").substringBefore(' '))
                 (room.isBlank() || row.entry.room.isBlank() || norm(room) == norm(row.entry.room)) &&
-                    (teacher.isBlank() || surname.isBlank() || teacher == surname) &&
-                    (i == short.length || full == short)
+                    (teacher.isBlank() || surname.isBlank() || teacher == surname)
             }
             if (match >= 0) remaining.removeAt(match)
             match < 0
@@ -131,9 +126,8 @@ internal fun DifferenceSheet(date:LocalDate, slots:List<Int>, primary:List<PairR
                 }
             }
         }
-        Text("Можно оставить расписание kbp.by для всех групп, а с rasp.kbp.by брать только названия предметов, время и курс. Сверка и резервное переключение отключатся.")
         FilledTonalButton(onClick = { close(); useDetails() },modifier = Modifier.fillMaxWidth()) {
-            Text("Оставить расписание kbp.by")
+            Text("Выбрать источник")
         }
     }
 }

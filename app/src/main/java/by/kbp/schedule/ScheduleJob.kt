@@ -6,6 +6,7 @@ import android.content.*
 import android.os.*
 import android.webkit.*
 import org.json.*
+import kotlinx.coroutines.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 
@@ -98,23 +99,26 @@ internal fun Context.acceptOnline(group: String, url: String, data: JSONArray): 
 
 // Prepare the expensive comparison off the UI thread. Only commit after the
 // caller has checked that this request still owns the current revision.
-internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, transferValidated: Boolean = false): () -> String {
+internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, transferValidated: Boolean = false, raspRaw: String? = null): () -> String {
     val prefs = schedulePrefs
     val now = LocalDateTime.now(zone)
     val saved = now.format(stamp)
-    val previous = prefs.getString(url,null)
-    val time = prefs.getString("time:$url",null)
+    val secondary = raspRaw != null
+    val record = if (secondary) "rasp:$group" else group
+    val backup = if (secondary) savedRasp(group) else null
+    val previous = if (secondary) backup?.weeks?.toString() else prefs.getString(url,null)
+    val time = if (secondary) backup?.saved else prefs.getString("time:$url",null)
     val encoded = data.toString()
     val old = if (previous != null && previous != encoded)
         ScheduleSnapshot.read(previous) else null
     val editor = prefs.edit()
-    if (old != null) {
+    if (old != null && !secondary) {
         editor.putString("backup:$url",previous).putString("backupTime:$url",time)
     }
     val today = now.toLocalDate()
     val anchor = time?.let { runCatching { LocalDateTime.parse(it,stamp).toLocalDate() }.getOrNull() }
     if (anchor != null && old != null) {
-        editor.putString("archive:$group",archiveWeeks(old,anchor,data,today,time.orEmpty(),prefs.getString("archive:$group",null)))
+        editor.putString("archive:$record",archiveWeeks(old,anchor,data,today,time.orEmpty(),prefs.getString("archive:$record",null)))
     }
     val prior = if (old != null && anchor != null && !time.startsWith("из файла")) plan(old, anchor) else null
     val current = if (prior != null) plan(data, today, confirmedOnly = true) else emptyMap()
@@ -126,23 +130,25 @@ internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, 
                 history.put(JSONObject().put("saved",saved).put("date",change.date.toString())
                     .put("slot",change.slot).put("before",change.before).put("after",change.after))
             }
-            val older = prefs.historyFor(group)
+            val older = prefs.historyFor(record)
             for (i in 0 until minOf(older.length(), 100 - history.length())) history.put(older.get(i))
-            editor.putString("history:$group",history.toString())
+            editor.putString("history:$record",history.toString())
         }
     }
     return commit@{
+        if ((prefs.scheduleSource() == ScheduleSource.RASP) != secondary) return@commit saved
         if (delta.isNotEmpty()) {
-            val pending = prefs.getStringSet("unread:$group", emptySet()).orEmpty()
+            val pending = prefs.getStringSet("unread:$record", emptySet()).orEmpty()
                 .filter { it.substringBefore('/') >= today.toString() }.toMutableSet()
             delta.filter { !it.date.isBefore(today) }.forEach { pending.add("${it.date}/${it.slot}") }
-            editor.putStringSet("unread:$group", pending)
+            editor.putStringSet("unread:$record", pending)
         }
         if (transferValidated) ScheduleSnapshot.publishValidated(encoded, data)
-        editor.putString(url,encoded).putString("time:$url",saved)
+        editor.putString(url,raspRaw ?: encoded).putString("time:$url",saved)
             .putLong("lastOnline:$url",System.currentTimeMillis()).putLong("revision:$url",System.nanoTime()).apply()
         if (prefs.getString("selected",null) == group) refreshWidgets()
-        if (prior == null || prefs.subscriptions()[group] != url || !alertsAllowed()) return@commit saved
+        val watched = prefs.subscriptions()[group]
+        if (prior == null || watched == null || (!secondary && watched != url) || !alertsAllowed()) return@commit saved
         val updates = changes(prior, current, today).filter {
             it.allowedBy(today, prefs.getBoolean("alert:$group:replace", true),
                 prefs.getBoolean("alert:$group:cancel", true), prefs.getBoolean("alert:$group:week", true))
@@ -194,7 +200,10 @@ internal fun Context.previewAlert(group: String, week: Boolean) {
 class ScheduleJob : JobService() {
     private var refresh: OnlineRefresh? = null
     private var browser: WebView? = null
+    private var download: Job? = null
     private fun stop() {
+        download?.cancel()
+        download = null
         refresh?.cancel()
         refresh = null
         val old = browser
@@ -213,19 +222,38 @@ class ScheduleJob : JobService() {
         val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
         val local = LocalDateTime.now(zone)
         val low = !battery.isCharging && battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 16..30
+        val secondary = schedulePrefs.scheduleSource() == ScheduleSource.RASP
         val queue = schedulePrefs.subscriptions().entries.sortedBy {
-            schedulePrefs.getLong("attemptJob:${it.value}",0L)
+            schedulePrefs.getLong("attemptJob:" + (if (secondary) "rasp:${it.key}" else it.value),0L)
         }.iterator()
         fun advance(): Boolean {
+            if (secondary != (schedulePrefs.scheduleSource() == ScheduleSource.RASP)) return false
             while (queue.hasNext()) {
                 val (group,url) = queue.next()
                 if (!allowed(url) || schedulePrefs.subscriptions()[group] != url) continue
                 val now = System.currentTimeMillis()
-                val last = maxOf(schedulePrefs.getLong("lastOnline:$url",0L),
-                    schedulePrefs.getLong("attemptJob:$url",0L))
+                val key = if (secondary) "rasp:$group" else url
+                val last = maxOf(schedulePrefs.getLong("lastOnline:$key",0L),
+                    schedulePrefs.getLong("attemptJob:$key",0L))
                 val bells = savedRasp(group)?.day(local.toLocalDate())?.optJSONObject("times").bells()
                 val interval = refreshMinutes(local,saver || low,bells) * 60_000L
                 if (now - last in 0L until interval) continue
+                if (secondary) {
+                    schedulePrefs.edit().putLong("attemptJob:$key",now).apply()
+                    download = CoroutineScope(Dispatchers.Main).launch {
+                        val today = local.toLocalDate()
+                        try {
+                            val id = withContext(Dispatchers.IO) { raspDirectory(true,today)[group]?.id }
+                            if (id != null) loadBackup(group,id,studyDate(today).with(DayOfWeek.MONDAY),savedRasp(group))
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            android.util.Log.w("ScheduleJob","Не удалось обновить rasp.kbp.by",e)
+                        }
+                        if (isActive && !advance()) jobFinished(params,false)
+                    }
+                    return true
+                }
                 val view = runCatching { WebView(this) }.getOrNull() ?: return false
                 browser = view
                 schedulePrefs.edit().putLong("attemptJob:$url",now).apply()

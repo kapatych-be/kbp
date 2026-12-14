@@ -118,10 +118,11 @@ internal fun ThemeDialog(theme: String, select: (String) -> Unit, dynamic: Boole
 @Composable
 internal fun HistoryDialog(group: String, close: () -> Unit) {
     val prefs = LocalContext.current.schedulePrefs
-    var entries by remember(group) { mutableStateOf(prefs.historyFor(group)) }
+    val record = prefs.scheduleSource().record(group)
+    var entries by remember(record) { mutableStateOf(prefs.historyFor(record)) }
     DisposableEffect(group) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
-            if (key == "history:$group") entries = store.historyFor(group)
+            if (key == "history:$record") entries = store.historyFor(record)
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }

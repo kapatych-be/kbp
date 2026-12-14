@@ -335,6 +335,7 @@ class MainActivity : ComponentActivity() {
                 System.currentTimeMillis()).coerceAtLeast(500L))
             today = LocalDate.now(zone)
         }
+        var mode by remember { mutableStateOf(prefs.scheduleSource()) }
         var manualRefresh by remember(cache) { mutableStateOf(false) }
         var loading by remember(cache,reload) {
             val last = System.currentTimeMillis() - prefs.getLong("lastOnline:$url",0L)
@@ -360,6 +361,7 @@ class MainActivity : ComponentActivity() {
         }
         val source = file
         val imported = source != null
+        val pinned = mode == ScheduleSource.RASP && !choosing && !imported
         val connectivity = remember { getSystemService(ConnectivityManager::class.java) }
         var online by remember { mutableStateOf(connectivity.activeNetwork != null) }
         DisposableEffect(connectivity) {
@@ -394,10 +396,10 @@ class MainActivity : ComponentActivity() {
         }
         // Returning to a long-lived activity must also revalidate the cached schedule.
         val busy by rememberUpdatedState(loading)
-        DisposableEffect(cache,online,imported) {
+        DisposableEffect(cache,online,imported,pinned) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME && online && !imported && !busy) {
-                    val age = System.currentTimeMillis() - prefs.getLong("attempt:$url",0L)
+                    val age = System.currentTimeMillis() - prefs.getLong(if (pinned) "lastOnline:rasp:$group" else "attempt:$url",0L)
                     if (prefs.directoryDue() || (!choosing && age !in 0L until 15 * 60_000L)) reload++
                 }
             }
@@ -432,7 +434,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        if (ready && loading && (online || imported)) key(cache,reload) {
+        if (!pinned && ready && loading && (online || imported)) key(cache,reload) {
 
             val browser = remember {
                 runCatching {
@@ -549,14 +551,20 @@ class MainActivity : ComponentActivity() {
         }
         val directory = rememberRaspDirectory(online, today)
         WarmGroups(if (choosing) "" else group, listOf(homeGroup) + subscriptions.keys,directory,today,online && !imported)
-        val alternative = rememberRasp(group, directory[group]?.id, today, online && !choosing && !imported, reload)
-        var preferRasp by rememberSaveable(group) { mutableStateOf<Boolean?>(null) }
-        var detailsOnly by remember { mutableStateOf(prefs.getBoolean(DETAILS_ONLY,false)) }
-        fun setSource(prefer:Boolean?, limited:Boolean) {
-            preferRasp = prefer
-            detailsOnly = limited
-            prefs.edit().putBoolean(DETAILS_ONLY,limited).apply()
+        val detailsOnly = mode == ScheduleSource.DETAILS
+        val alternative = rememberRasp(group, directory[group]?.id, today, online && !choosing && !imported, reload) { busy, problem ->
+            if (pinned) {
+                loading = busy
+                failed = problem
+                if (problem) error = "Не удалось обновить расписание с rasp.kbp.by."
+            }
+        }
+        fun setSource(next: ScheduleSource) {
+            mode = next
+            prefs.saveSource(next)
             refreshWidgets()
+            manualRefresh = true
+            reload++
         }
         val bothAvailable = !choosing && !imported && alternative != null && weeks.length() > 0 && updated != null
         var recovering by remember(cache) { mutableStateOf(false) }
@@ -577,11 +585,11 @@ class MainActivity : ComponentActivity() {
         }
         val fallback = !imported && (weeks.length() == 0 || updated == null ||
             ((failed || recovering) && (alternative?.timestamp ?: 0) > prefs.getLong("lastOnline:$url",0)))
-        val useRasp = !detailsOnly && alternative != null && !choosing && !imported && (weeks.length() == 0 || (preferRasp ?: fallback))
+        val useRasp = pinned || (mode == ScheduleSource.AUTO && alternative != null && !choosing && fallback)
         val emptyWeeks = remember { JSONArray() }
         val displayed = when {
-            useRasp -> requireNotNull(alternative).weeks
-            detailsOnly && !imported && updated == null -> emptyWeeks
+            useRasp -> alternative?.weeks ?: emptyWeeks
+            mode != ScheduleSource.AUTO && !imported && updated == null -> emptyWeeks
             else -> weeks
         }
         val displayedStamp = if (useRasp) alternative?.saved else updated
@@ -662,12 +670,12 @@ class MainActivity : ComponentActivity() {
                 }
             ) {
                 when (panel) {
-                    "source" -> SourceSettings(preferRasp,detailsOnly,bothAvailable,::setSource) { panel = "" }
+                    "source" -> SourceSettings(mode,::setSource) { panel = "" }
                     "diagnostics" -> Diagnostics { panel = "" }
 
                     "theme" -> ThemeDialog(theme, onTheme, dynamic, onDynamic) { panel = "" }
                     "history" -> HistoryDialog(group) { panel = "" }
-                    "archive" -> ArchiveSheet(prefs.getString("archive:$group",null)) { panel = "" }
+                    "archive" -> ArchiveSheet(prefs.getString("archive:${mode.record(group)}",null)) { panel = "" }
                     "time" -> TimeSettings(homeGroup,showTime,{
                         showTime = it
                         prefs.edit().putBoolean("showTime",it).apply()
@@ -735,7 +743,7 @@ class MainActivity : ComponentActivity() {
                     if (loading && !pulled && (choosing || displayed.length() > 0)) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                 }
                 if (failed && !choosing && displayed.length() > 0) {
-                    Text(if (useRasp) "Основной источник недоступен. Показано резервное расписание." else error, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
+                    Text(if (useRasp && !pinned) "Основной источник недоступен. Показано резервное расписание." else error, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error)
                 }
                 if (choosing) {
@@ -750,15 +758,22 @@ class MainActivity : ComponentActivity() {
                         val cancel = { openPicker() }
                         if (loading) {
                             key(cache,reload) { ScheduleLoading(imported, cancel) }
+                        } else if (pinned) {
+                            Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Нет расписания для $group с rasp.kbp.by",style = MaterialTheme.typography.titleLarge)
+                                Text(if (online) "Попробуйте обновить данные или выберите другой источник." else "Нет сети и сохранённой копии.")
+                                Button(onClick = ::refreshFromGesture, enabled = online) { Text("Обновить") }
+                                TextButton(onClick = { panel = "source" }) { Text("Выбрать источник") }
+                            }
                         } else {
                             NoSchedule(!online, imported, error, { file = null; manualRefresh = true; reload++ }, openFile, openSite)
                         }
                     } else key(group) {
                         WeekView(displayed, today, displayedStamp, openDate, selection, pulled && loading, ::refreshFromGesture,
                             group, dense, sharing, supplement = if (imported) null else alternative, secondary = useRasp, showTime = showTime,
-                            primary = if (bothAvailable && !detailsOnly && !loading && !failed && online &&
+                            primary = if (bothAvailable && mode == ScheduleSource.AUTO && !loading && !failed && online &&
                                 comparableChecks(primaryChecked,alternative?.timestamp ?: 0L,System.currentTimeMillis())) weeks else null, detailsOnly = detailsOnly,
-                            enableDetails = { setSource(null,true) }) { sharing = false }
+                            officialNames = mode == ScheduleSource.KBP, enableDetails = { panel = "source" }) { sharing = false }
                     }
                 }
             }
@@ -767,9 +782,7 @@ class MainActivity : ComponentActivity() {
                 androidx.activity.compose.BackHandler(panel.isEmpty() && !alertDialog && !testing) { settingsOpen = false }
                 SettingsScreen(theme,dynamic,dense,showTime,homeGroup,alertGroup.takeIf { groups.has(it) },
                     alertStatus,group.takeUnless { choosing },
-                    if (detailsOnly) "kbp.by · Второй сайт только для дополнений"
-                    else if (!bothAvailable) "Автоматически"
-                    else (if (preferRasp == null) "Автоматически · " else "") + if (useRasp) "rasp.kbp.by" else "kbp.by",
+                    mode.label,
                     compact = { dense = it; prefs.edit().putBoolean("dense",it).apply() },
                     open = { item ->
                         when (item) {
@@ -816,7 +829,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                  selection: WeekSelection, refreshing: Boolean, refresh: () -> Unit, group: String,
                                  dense: Boolean, sharing: Boolean, preview: Boolean = false,
                                  supplement: RaspData? = null, secondary: Boolean = false, showTime: Boolean = true,
-                                 primary:JSONArray? = null, detailsOnly:Boolean = false,
+                                 primary:JSONArray? = null, detailsOnly:Boolean = false, officialNames:Boolean = false,
                                  enableDetails:()->Unit = {}, shared: () -> Unit) {
     if (weeks.length() == 0) return
     val target = studyDate(today)
@@ -879,8 +892,9 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = context.schedulePrefs
-    val unseen = if (secondary || preview) emptySet() else remember(weeks, group, selectedDay, pager.settledPage) {
-        prefs.getStringSet("unread:$group", emptySet()).orEmpty()
+    val record = prefs.scheduleSource().record(group)
+    val unseen = if ((secondary && record == group) || preview) emptySet() else remember(weeks, record, selectedDay, pager.settledPage) {
+        prefs.getStringSet("unread:$record", emptySet()).orEmpty()
     }
     LaunchedEffect(sharing) {
         if (sharing) {
@@ -956,7 +970,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                 LaunchedEffect(weeks, index, current) {
                     delay(2000)
                     if (context is ComponentActivity && context.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
-                    val key = "unread:$group"
+                    val key = "unread:$record"
                     val left = prefs.getStringSet(key, emptySet()).orEmpty() -
                         pending.map { "${start?.plusDays(index.toLong())}/$it" }.toSet()
                     prefs.edit().putStringSet(key, left).apply()
@@ -1127,7 +1141,8 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                         AnimatedPairs(rows) { i, row ->
                             val (subject, details, room, added, before) = row.entry
                             val number = row.number.toString()
-                            val full = remember(supplement,start,index,row,showChanges,detailsOnly) {
+                            val full = remember(supplement,start,index,row,showChanges,detailsOnly,officialNames) {
+                                if (officialNames) null else
                                 if (detailsOnly) subjects?.resolveSubject(subject)
                                 else supplement?.info(start,index,showChanges,row)
                             }

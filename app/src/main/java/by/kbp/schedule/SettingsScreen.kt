@@ -88,26 +88,30 @@ internal fun SettingsScreen(theme:String, dynamic:Boolean, dense:Boolean, showTi
 }
 
 @Composable
-internal fun SourceSettings(selected:Boolean?, detailsOnly:Boolean, available:Boolean,
-    change:(Boolean?,Boolean)->Unit, close:()->Unit) {
+internal fun SourceSettings(source: ScheduleSource, change: (ScheduleSource) -> Unit, close: () -> Unit) {
     SettingsSheet("Источник расписания",close,dismissIcon = true) {
-        Text("Для всех групп",style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.primary)
-        Setting("Только названия, время и курс с rasp.kbp.by",detailsOnly) { change(null,it) }
-        Text("Пары, замены, преподаватели и аудитории — с kbp.by. Без сверки и автоматического перехода на второй сайт. Если kbp.by недоступен, останется сохранённое расписание.",
-            style = MaterialTheme.typography.bodyMedium,color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (!detailsOnly && available) {
-            HorizontalDivider()
-            Text("Для открытой группы",style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.primary)
-            for ((key,name) in listOf(null to "Автоматически", false to "kbp.by",true to "rasp.kbp.by")) {
-                Surface(onClick = { change(key,false); close() },shape = MaterialTheme.shapes.large,
-                    color = if (key == selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(key == selected,null)
-                        Text(name,Modifier.padding(start = 12.dp))
+        Text("Для всех групп, виджета и уведомлений",style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary)
+        val selected = if (source == ScheduleSource.DETAILS) ScheduleSource.KBP else source
+        for (site in listOf(ScheduleSource.AUTO, ScheduleSource.KBP, ScheduleSource.RASP)) {
+            Surface(selected = site == selected, onClick = { if (site != selected) change(site) },
+                shape = MaterialTheme.shapes.large,
+                color = if (site == selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(site == selected,null)
+                    Column(Modifier.padding(start = 16.dp)) {
+                        Text(site.label,style = MaterialTheme.typography.titleMedium)
+                        Text(site.hint,style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
+            if (site == ScheduleSource.KBP && site == selected)
+                Setting("Полные названия с rasp.kbp.by",source == ScheduleSource.DETAILS) {
+                    change(if (it) ScheduleSource.DETAILS else ScheduleSource.KBP)
+                }
         }
-        Spacer(Modifier.height(12.dp))
+        Text("Время пар и курс всегда берём с rasp.kbp.by. При ручном выборе показываем только расписание выбранного сайта, без сверки. Если нет сети, откроется его сохранённая копия.",
+            style = MaterialTheme.typography.bodyMedium,color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(close,Modifier.fillMaxWidth()) { Text("Готово") }
     }
 }

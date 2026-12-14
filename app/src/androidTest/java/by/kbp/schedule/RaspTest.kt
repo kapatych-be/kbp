@@ -21,6 +21,8 @@ class RaspTest {
             JSONArray().put(JSONObject().put("lessons",lessons)))
         val backup = RaspData(JSONArray().put(week),"",0)
         assertEquals(emptyList<Int>(),differencesForDay(rows,backup,start))
+        lessons.getJSONObject(0).put("subject","Алгебра и начала анализа")
+        assertTrue(differencesForDay(rows,backup,start).isEmpty())
         lessons.getJSONObject(0).put("room","309")
         assertEquals(listOf(3),differencesForDay(rows,backup,start))
         lessons.getJSONObject(1).put("details","Иванова И.В. · 308")

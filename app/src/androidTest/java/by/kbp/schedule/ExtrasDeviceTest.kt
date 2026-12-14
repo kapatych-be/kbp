@@ -22,6 +22,38 @@ class ExtrasDeviceTest {
     @Before fun init() { prefs.edit().clear().apply() }
     @After fun clear() { prefs.edit().clear().apply() }
 
+    @Test fun pinnedSourcesHaveSeparateBaselines() {
+        val group = "Л-591"
+        val key = "rasp:$group"
+        prefs.edit().putBoolean(DETAILS_ONLY,true).apply()
+        assertEquals(ScheduleSource.DETAILS,prefs.scheduleSource())
+        prefs.saveSource(ScheduleSource.KBP)
+        context.acceptOnline(group,url,sample)
+        val primary = prefs.getString(url,null)
+        val other = sample
+        val lesson = other.getJSONObject(0).getJSONArray("days").getJSONObject(0)
+            .getJSONArray("lessons").getJSONObject(0)
+        lesson.put("subject","Полное название")
+        val pending = context.prepareOnline(group,url,other)
+        prefs.saveSource(ScheduleSource.RASP)
+        pending()
+        assertEquals(primary,prefs.getString(url,null))
+        fun update() {
+            val raw = JSONObject().put("weeks",other).put("saved","14.12.2026 10:00").put("timestamp",1)
+            context.prepareOnline(group,key,other,raspRaw = raw.toString()).invoke()
+        }
+        update()
+        assertEquals(0,prefs.historyFor(key).length())
+        assertFalse(prefs.contains("unread:$key"))
+        lesson.put("subject","Замена")
+        update()
+        assertTrue(prefs.historyFor(key).length() > 0)
+        assertEquals(0,prefs.historyFor(group).length())
+        assertEquals(ScheduleSource.RASP,context.schedulePrefs.scheduleSource())
+        prefs.saveSource(ScheduleSource.AUTO)
+        assertEquals(ScheduleSource.AUTO,prefs.scheduleSource())
+    }
+
     @Test fun onlineSnapshotReusedUntilContentChanges() {
         val data = sample
         assertTrue(validWeeks(data))
