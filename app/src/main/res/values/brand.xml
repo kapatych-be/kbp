@@ -1,4 +1,8 @@
 <resources>
     <string name="app_name">Пары КБП</string>
     <color name="launcher_background">#113F40</color>
+    <string name="mini">Пары КБП · 2×2</string>
+    <string name="today">Сегодня</string>
+    <string name="tomorrow">Завтра</string>
+    <string name="home">Моя группа</string>
 </resources>

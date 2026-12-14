@@ -1,6 +1,7 @@
 package by.kbp.schedule
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
@@ -16,7 +17,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun selectionTick(): () -> Unit {
     val view = LocalView.current
-    return remember(view) { { view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); Unit } }
+    return remember(view) { { if (view.context.schedulePrefs.getBoolean("haptic",true)) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); Unit } }
 }
 
 @Composable
@@ -134,5 +135,17 @@ internal fun AnimatedPairs(rows: List<PairRow>, render: @Composable (Int, PairRo
                 items.forEachIndexed { i, row -> render(start + i, row) }
             }
         }
+    }
+}
+
+@Composable
+internal fun Modifier.replacementPulse(enabled:Boolean, key:PairRow):Modifier {
+    if (!enabled || LocalLite.current) return this
+    val color = MaterialTheme.colorScheme.tertiaryContainer
+    val amount = remember(key) { Animatable(.75f) }
+    LaunchedEffect(key) { amount.animateTo(0f,tween(1100)) }
+    return drawBehind {
+        val radius = 16.dp.toPx()
+        drawRoundRect(color.copy(alpha = amount.value),cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius))
     }
 }

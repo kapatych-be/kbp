@@ -107,6 +107,9 @@ internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, 
     }
     val today = now.toLocalDate()
     val anchor = time?.let { runCatching { LocalDateTime.parse(it,stamp).toLocalDate() }.getOrNull() }
+    if (anchor != null && old != null) {
+        editor.putString("archive:$group",archiveWeeks(old,anchor,data,today,time.orEmpty(),prefs.getString("archive:$group",null)))
+    }
     val prior = if (old != null && anchor != null) plan(old, anchor) else null
     val current = if (prior != null) plan(data, today) else emptyMap()
     val delta = if (prior == null) emptyList() else differences(prior, current)
@@ -202,7 +205,8 @@ class ScheduleJob : JobService() {
         if (!battery.isCharging && battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..15)
             return false
         val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
-        val interval = intervalMinutes(LocalDateTime.now(zone).hour, saver) * 60_000L
+        val local = LocalDateTime.now(zone)
+        val low = !battery.isCharging && battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 16..30
         val queue = schedulePrefs.subscriptions().entries.sortedBy {
             schedulePrefs.getLong("attemptJob:${it.value}",0L)
         }.iterator()
@@ -213,6 +217,8 @@ class ScheduleJob : JobService() {
                 val now = System.currentTimeMillis()
                 val last = maxOf(schedulePrefs.getLong("lastOnline:$url",0L),
                     schedulePrefs.getLong("attemptJob:$url",0L))
+                val bells = savedRasp(group)?.day(local.toLocalDate())?.optJSONObject("times").bells()
+                val interval = refreshMinutes(local,saver || low,bells) * 60_000L
                 if (now - last in 0L until interval) continue
                 val view = runCatching { WebView(this) }.getOrNull() ?: return false
                 browser = view

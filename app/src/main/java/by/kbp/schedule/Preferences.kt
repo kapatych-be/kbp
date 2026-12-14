@@ -99,7 +99,7 @@ internal fun Diagnostics(close: () -> Unit) {
     val prefs = context.schedulePrefs
     val size by produceState<Long?>(null) {
         value = withContext(Dispatchers.IO) {
-            prefs.all.filterKeys { it.contains(HOME) || it.startsWith("history:") || it == "groups" }
+            prefs.all.filterKeys { it.contains(HOME) || it.startsWith("archive:") || it.startsWith("rasp:") || it.startsWith("history:") || it == "groups" }
                 .values.sumOf { it.toString().toByteArray().size.toLong() }
         }
     }
@@ -107,10 +107,15 @@ internal fun Diagnostics(close: () -> Unit) {
         Instant.ofEpochMilli(it).atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm"))
     } ?: "Нет данных"
     SettingsSheet("Диагностика", close) {
-        Text("КБП · " + prefs.getString("lastStatus", "Запросов ещё не было"))
+        Text("kbp.by · " + prefs.getString("lastStatus", "Запросов ещё не было"))
         Text("Последний запрос · " + time("lastQuery"))
         if (prefs.contains("lastDuration")) Text("Загрузка и обработка · ${prefs.getLong("lastDuration", 0)} мс")
         Text("Успешная синхронизация · " + time("lastSync"))
+        HorizontalDivider()
+        Text("rasp.kbp.by · " + prefs.getString("raspStatus","Запросов ещё не было"))
+        Text("Последний запрос · " + time("raspQuery"))
+        Text("Успешная синхронизация · " + time("raspSuccess"))
+        HorizontalDivider()
         Text("Данные расписания · " + (size?.let { "${(it + 1023) / 1024} КБ" } ?: "…"))
         Text("Подписок · ${prefs.subscriptions().size}")
         Text(if (LocalLite.current) "Облегчённые эффекты" else "Обычные эффекты")
@@ -121,10 +126,9 @@ internal fun Diagnostics(close: () -> Unit) {
 @Composable
 internal fun WhatsNew(close: () -> Unit) {
     SettingsSheet("Что нового в ${BuildConfig.VERSION_NAME}", close) {
-        Text("Группы теперь собраны по курсам. Поиск по номеру и фильтр по букве остались на месте.")
-        Text("Текущая пара выделена в списке. Нажмите на сводку дня, чтобы увидеть все звонки и длительность перерывов. Нажмите на пару для просмотра ФИО, если они доступны.")
-        Text("В меню ⋮ → Время пар можно скрыть время или включить тихий таймер для закреплённой группы.")
-        Text("Если основной сайт недоступен, приложение может показать резервное расписание. Когда загружены оба варианта, переключайтесь между ними в меню ⋮.")
+        Text("Нажмите на пару для подробностей или на сводку дня для итогов недели.")
+        Text("Добавлены виджет 2×2 и быстрые действия при удержании иконки. В настройках времени пар можно настроить переход на следующий день.")
+        Text("В меню ⋮ остались действия с расписанием. Оформление, виджет и диагностика переехали в «Настройки».")
         Button(close, Modifier.fillMaxWidth()) { Text("Понятно") }
     }
 }

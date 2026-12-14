@@ -54,8 +54,12 @@ internal fun minuteNow(enabled: Boolean): Int? {
 }
 
 @Composable
-internal fun BellsSheet(date: LocalDate?, bells: List<Bell>, line: Timeline, close: () -> Unit) {
-    SettingsSheet("Звонки · " + (date?.format(dayFormat) ?: "КБП"), close) {
+internal fun BellsSheet(date: LocalDate?, bells: List<Bell>, line: Timeline, stats:WeekStats, showTime:Boolean, close: () -> Unit) {
+    SettingsSheet(if (showTime) "Звонки · " + (date?.format(dayFormat) ?: "КБП") else "Сводка недели", close) {
+        Text("За неделю · " + pairCount(stats.pairs) + (stats.minutes?.let { " · " + durationLabel(it) } ?: "") +
+            "\nИзменений · ${stats.changed}    Дней без пар · ${stats.free}")
+        if (!showTime) return@SettingsSheet
+        HorizontalDivider()
         if (line.complete) {
             Text("Всего ${durationLabel(line.total)} · занятия ${durationLabel(line.study)} · перерывы ${durationLabel(line.total-line.study)}")
         }
@@ -83,6 +87,11 @@ internal fun TimeSettings(home: String, visible: Boolean, change: (Boolean) -> U
     }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { enable(it) }
     SettingsSheet("Время пар",close) {
+        var nextDay by remember { mutableStateOf(prefs.getBoolean("nextDay",false)) }
+        Setting("После пар открывать следующий учебный день",nextDay) {
+            nextDay = it
+            prefs.edit().putBoolean("nextDay",it).apply()
+        }
         Setting("Показывать время и перемены",visible,change)
         if (home.isNotBlank() || live) {
             Setting("Ход пары в уведомлении",live) {

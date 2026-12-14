@@ -146,13 +146,15 @@ internal fun WidgetDialog(home: String, close: () -> Unit) {
     val manager = AppWidgetManager.getInstance(context)
     var manual by remember { mutableStateOf(!manager.isRequestPinAppWidgetSupported) }
     var preview by remember { mutableIntStateOf(0) }
+    var small by remember { mutableStateOf(false) }
     SettingsSheet("Виджет расписания", close) {
+        Setting("Две ближайшие пары · 2×2",small) { small = it }
         if (home.isNotBlank()) {
             Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primaryContainer,
                 MaterialTheme.shapes.extraLarge).padding(14.dp)) {
-                key(preview) { AndroidView(factory = { ctx ->
+                key(preview,small) { AndroidView(factory = { ctx ->
                     val options = Bundle().apply { putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,222) }
-                    ctx.widgetViews(options).apply(ctx,android.widget.FrameLayout(ctx)).apply {
+                    ctx.widgetViews(options,mini=small).apply(ctx,android.widget.FrameLayout(ctx)).apply {
                         setOnClickListener(null)
                         isClickable = false
                     }
@@ -160,14 +162,14 @@ internal fun WidgetDialog(home: String, close: () -> Unit) {
             }
         }
         Text(when {
-            home.isBlank() -> "Откройте расписание группы и нажмите звезду. Затем вернитесь в меню «Виджет»."
+            home.isBlank() -> "Откройте расписание группы и нажмите звезду. Затем вернитесь в «Настройки → Виджет»."
             manual -> "Удерживайте свободное место на рабочем столе, откройте «Виджеты» и выберите «Пары КБП»."
             else -> "Нажмите на виджет, чтобы открыть расписание $home. Растяните его на рабочем столе, чтобы видеть больше пар."
         }, color = MaterialTheme.colorScheme.onSurfaceVariant)
         WidgetOptions { preview++ }
         val pin = home.isNotBlank() && !manual
         Button(onClick = {
-            if (!pin || runCatching { manager.requestPinAppWidget(ComponentName(context,ScheduleWidget::class.java),null,null) }
+            if (!pin || runCatching { manager.requestPinAppWidget(ComponentName(context,if (small) MiniWidget::class.java else ScheduleWidget::class.java),null,null) }
                     .getOrDefault(false)) close() else manual = true
         }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Text(if (pin) "Добавить на рабочий стол" else "Готово")

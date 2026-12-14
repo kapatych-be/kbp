@@ -35,7 +35,7 @@ internal fun Context.saveDirectory(links: JSONObject): Boolean {
         edit.remove("attemptJob:$url").remove("lastOnline:$url").remove("attempt:$url").putLong("revision:$url", System.nanoTime())
     }
     for (removed in oldNames.filterNot { links.has(it) }) {
-        edit.remove("rasp:$removed").remove("history:$removed").remove("unread:$removed")
+        edit.remove("archive:$removed").remove("rasp:$removed").remove("history:$removed").remove("unread:$removed")
         for (type in listOf("replace", "cancel", "week")) edit.remove("alert:$removed:$type")
     }
     edit.putString("recent", prefs.getString("recent", "").orEmpty().lines()

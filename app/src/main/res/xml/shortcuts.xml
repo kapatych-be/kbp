@@ -1,0 +1,11 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="today" android:shortcutShortLabel="@string/today" android:icon="@drawable/ic_schedule">
+        <intent android:action="by.kbp.schedule.TODAY" android:targetPackage="by.kbp.schedule" android:targetClass="by.kbp.schedule.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="tomorrow" android:shortcutShortLabel="@string/tomorrow" android:icon="@drawable/ic_schedule">
+        <intent android:action="by.kbp.schedule.TOMORROW" android:targetPackage="by.kbp.schedule" android:targetClass="by.kbp.schedule.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="home" android:shortcutShortLabel="@string/home" android:icon="@drawable/ic_schedule">
+        <intent android:action="by.kbp.schedule.HOME" android:targetPackage="by.kbp.schedule" android:targetClass="by.kbp.schedule.MainActivity"/>
+    </shortcut>
+</shortcuts>

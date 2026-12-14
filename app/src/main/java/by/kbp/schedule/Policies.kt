@@ -24,3 +24,15 @@ internal fun recentGroups(previous: String, name: String): List<String> =
 
 internal fun reminderAllowed(tag: String, skip: String?, postponed: String?, until: Long, now: Long) =
     tag != skip && (tag != postponed || now >= until)
+
+internal fun refreshMinutes(now:LocalDateTime, limited:Boolean, bells:List<Bell>):Int {
+    val normal = intervalMinutes(now.hour,limited)
+    val minute = now.toLocalTime().toSecondOfDay()/60
+    return when {
+        limited || normal == 180 -> normal
+        now.dayOfWeek.value == 7 -> if (now.hour >= 17) 45 else 120
+        bells.any { minute in (it.start-30) until it.end } -> 25
+        now.dayOfWeek.value == 6 -> 90
+        else -> normal
+    }
+}

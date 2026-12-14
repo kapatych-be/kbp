@@ -6,6 +6,13 @@ import org.junit.Test
 class TimelineTest {
     private val slots = listOf(1,1,2)
     private val bells = listOf(bell(1,"08:00–08:45")!!,bell(2,"08:55–09:40")!!)
+    @Test fun refreshPolicy() {
+        val monday = java.time.LocalDateTime.of(2026,12,14,11,0)
+        assertEquals(25,refreshMinutes(monday,false,listOf(bell(4,"10:45–11:30")!!)))
+        assertEquals(90,refreshMinutes(monday,true,bells))
+        assertEquals(120,refreshMinutes(monday.minusDays(1),false,bells))
+        assertEquals(180,refreshMinutes(monday.withHour(2),false,bells))
+    }
     @Test fun boundaries() {
         assertNull(Timeline(slots,bells,479).active)
         assertFalse(Timeline(slots,bells,479).inBreak)

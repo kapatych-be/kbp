@@ -23,14 +23,16 @@ private const val MOVE_DAY = "by.kbp.schedule.MOVE_DAY"
 private fun dayKey(id: Int) = "widgetDay:$id"
 
 
-class ScheduleWidget : AppWidgetProvider() {
+class MiniWidget : ScheduleWidget()
+
+open class ScheduleWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        context.scheduleClock(ids.isNotEmpty())
-        ids.forEach { manager.updateAppWidget(it, context.widgetViews(manager.getAppWidgetOptions(it), id = it)) }
+        context.scheduleClock(ids.isNotEmpty() || manager.getAppWidgetIds(ComponentName(context,MiniWidget::class.java)).isNotEmpty())
+        ids.forEach { manager.updateAppWidget(it, context.widgetViews(manager.getAppWidgetOptions(it), id = it, mini = this is MiniWidget)) }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
-        manager.updateAppWidget(id, context.widgetViews(options, id = id))
+        manager.updateAppWidget(id, context.widgetViews(options, id = id, mini = this is MiniWidget))
     }
 
     override fun onDeleted(context: Context, ids: IntArray) {
@@ -59,14 +61,16 @@ internal fun Context.refreshWidgets() {
     val manager = AppWidgetManager.getInstance(this)
     val ids = manager.getAppWidgetIds(ComponentName(this, ScheduleWidget::class.java))
     ScheduleWidget().onUpdate(this,manager,ids)
+    val small = manager.getAppWidgetIds(ComponentName(this,MiniWidget::class.java))
+    for (id in small) manager.updateAppWidget(id,widgetViews(manager.getAppWidgetOptions(id),id=id,mini=true))
 }
 
-internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDateTime.now(zone), id: Int = 0): RemoteViews {
+internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDateTime.now(zone), id: Int = 0, mini:Boolean = false): RemoteViews {
     val prefs = schedulePrefs
     val home = prefs.getString("selected",null).orEmpty()
     val today = widgetDate(now, prefs.getInt("widgetHour", 18))
-    val compact = prefs.getBoolean("widgetCompact", false)
-    val teachers = prefs.getBoolean("widgetTeacher", false)
+    val compact = mini || prefs.getBoolean("widgetCompact", false)
+    val teachers = !mini && prefs.getBoolean("widgetTeacher", false)
     val dayScope = "$home/${now.toLocalDate()}/"
     val hour = prefs.getInt("widgetHour",18)
     val scope = dayScope + if (hour >= 0) "$today/" else ""
@@ -135,8 +139,8 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                 view.setOnClickPendingIntent(button,PendingIntent.getBroadcast(this,0,intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             }
-            move(R.id.widget_prev,dates.keys.lastOrNull { it < target })
-            move(R.id.widget_next,dates.keys.firstOrNull { it > target })
+            if (!mini) move(R.id.widget_prev,dates.keys.lastOrNull { it < target })
+            if (!mini) move(R.id.widget_next,dates.keys.firstOrNull { it > target })
             stale = archive || freshness(saved, now, true).stale || day == null
             status = when {
                 reserve != null -> "rasp.kbp.by · $saved"
@@ -151,8 +155,16 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                 backup?.day(target)?.optJSONObject("times").bells() else emptyList()
             val line = Timeline(entries.map { it.getInt("number") }, bells,
                 if (target == now.toLocalDate()) now.toLocalTime().toSecondOfDay()/60 else null)
-            val focus = line.active ?: line.next?.takeIf { line.inBreak }
-            val lessons = if (focus == null) raw else JSONArray(entries.filter { it.optInt("number") >= focus.number })
+            val focus = line.active ?: line.next?.takeIf { mini || line.inBreak }
+            val lessons = if (mini) {
+                val remaining = entries.filter { it.optInt("number") >= (focus?.number ?: 0) }.groupBy { it.optInt("number") }
+                if (line.complete && line.minute != null && focus == null) JSONArray()
+                else JSONArray(remaining.entries.sortedBy { it.key }.take(2).map { (n,items) ->
+                    JSONObject().put("number",n).put("room",items.rooms(n))
+                        .put("subject",items.joinToString(" / ") { it.getString("subject") })
+                        .put("added",items.any { it.optBoolean("added") })
+                })
+            } else if (focus == null) raw else JSONArray(entries.filter { it.optInt("number") >= focus.number })
             if (focus != null) {
                 val deadline = if (line.active == null) focus.start else focus.end
                 val remaining = target.atStartOfDay().plusMinutes(deadline.toLong())
@@ -167,7 +179,7 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
             } else view.setViewVisibility(R.id.widget_countdown,View.GONE)
             body = when {
                 lessons == null -> "На эту дату расписание не сохранено"
-                lessons.length() == 0 -> "В этот день пар нет"
+                lessons.length() == 0 -> if (mini && entries.isNotEmpty()) "Пары закончились" else "В этот день пар нет"
                 else -> {
                     val portrait = resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
                     val minimum = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,180)
@@ -178,7 +190,7 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                     val rowHeight = maxOf(if (compact) 26f else 32f,
                         ((if (compact) 17 else 20) + (if (teachers) 16 else 0)) * scale + (if (compact) 0 else 6))
                     val count = (available / rowHeight).toInt().coerceIn(1,14)
-                    val visible = minOf(count,lessons.length())
+                    val visible = minOf(if (mini) 2 else count,lessons.length())
                     for (i in 0 until visible) {
                         val entry = lessons.getJSONObject(i)
                         val room = entry.optString("room").ifBlank { entry.optString("details").substringAfterLast(" · ","") }
@@ -221,6 +233,10 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
             target.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))
         else target.format(dayFormat)
         launch.putExtra("openGroup",home).putExtra("openDate",target.toEpochDay())
+    }
+    if (mini) {
+        title = target.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM"))
+        if (!stale) view.setViewVisibility(R.id.widget_status,View.GONE)
     }
     view.setImageViewResource(R.id.widget_surface, if (dark) R.drawable.widget_dark else R.drawable.widget_bg)
     if (Build.VERSION.SDK_INT >= 31) view.setColorStateList(R.id.widget_surface, "setImageTintList",

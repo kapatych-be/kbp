@@ -177,16 +177,31 @@ internal fun rememberRasp(group: String, id: String?, today: LocalDate, online: 
         val cached = withContext(Dispatchers.IO) {
             runCatching {
                 val value = JSONObject(prefs.getString(key,null)!!)
-                require(value.getString("id") == id && value.getString("monday") == monday.toString())
+                require(value.getString("id") == id)
                 val data = value.getJSONArray("weeks")
                 require(validWeeks(data))
-                RaspData(data, value.getString("saved"),value.getLong("timestamp"))
+                val remaining = JSONArray()
+                repeat(data.length()) { i ->
+                    val week = data.getJSONObject(i)
+                    if (week.getString("monday") >= monday.toString()) remaining.put(week)
+                }
+                require(remaining.length() > 0 && remaining.getJSONObject(0).getString("monday") == monday.toString())
+                RaspData(remaining, value.getString("saved"),value.getLong("timestamp"))
             }.getOrNull()
         }
         result = cached
-        if (!online || cached != null && reload == 0 &&
+        if (!online || cached != null && cached.weeks.length() == 2 && reload == 0 &&
             System.currentTimeMillis() - cached.timestamp in 0L until 900_000L) return@LaunchedEffect
-        val fresh = withContext(Dispatchers.IO) {
+        val fresh = context.loadBackup(group,id,monday,cached)
+        if (fresh != null) result = fresh
+    }
+    return result
+}
+
+private suspend fun Context.loadBackup(group:String,id:String,monday:LocalDate,cached:RaspData?):RaspData? {
+    val prefs = schedulePrefs
+    val key = "rasp:$group"
+    val fresh = withContext(Dispatchers.IO) {
             val weeks = JSONArray()
             for (week in listOf(monday,monday.plusWeeks(1))) {
                 ensureActive()
@@ -202,11 +217,39 @@ internal fun rememberRasp(group: String, id: String?, today: LocalDate, online: 
                 raw to RaspData(weeks,stampText,now)
             }
         }
-        if (fresh != null) {
-            prefs.edit().putString(key, fresh.first).apply()
-            result = fresh.second
-            if (prefs.getString("selected", null) == group) context.refreshWidgets()
+    currentCoroutineContext().ensureActive()
+    val now = System.currentTimeMillis()
+    val edit = prefs.edit().putLong("raspQuery",now).putString("raspStatus","$group · " +
+        when (fresh?.second?.weeks?.length()) {
+            2 -> "Доступен"
+            1 -> "Загружена одна неделя"
+            else -> "Не удалось обновить"
+        })
+    if (fresh != null) edit.putString(key,fresh.first).putLong("raspSuccess",now)
+    edit.apply()
+    if (fresh != null && prefs.getString("selected", null) == group) refreshWidgets()
+    return fresh?.second
+}
+
+@Composable
+internal fun WarmGroups(active:String, names:List<String>, directory:Map<String,RaspGroup>,today:LocalDate,online:Boolean) {
+    val context = LocalContext.current.applicationContext
+    LaunchedEffect(active,names,directory,today,online) {
+        if (!online || directory.isEmpty()) return@LaunchedEffect
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        val battery = context.getSystemService(android.os.BatteryManager::class.java)
+        val monday = studyDate(today).with(DayOfWeek.MONDAY)
+        delay(4000)
+        for (name in names.distinct().filter { it.isNotBlank() && it != active }) {
+            val id = directory[name]?.id ?: continue
+            if (network.isActiveNetworkMetered || power.isPowerSaveMode ||
+                !battery.isCharging && battery.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..20) break
+            val cached = withContext(Dispatchers.IO) { context.savedRasp(name) }?.takeIf { it.day(monday) != null }
+            if (cached != null && cached.day(monday.plusWeeks(1)) != null &&
+                System.currentTimeMillis()-cached.timestamp in 0L until 3600000L) continue
+            context.loadBackup(name,id,monday,cached)
+            delay(1500)
         }
     }
-    return result
 }

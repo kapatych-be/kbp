@@ -55,12 +55,36 @@ class ExtrasDeviceTest {
             JSONObject().put("weeks",weeks).put("saved","14.12.2026 10:00").put("timestamp",1).toString()).apply()
         inst.runOnMainSync {
             fun render() = context.widgetViews(Bundle(),now).apply(context,FrameLayout(context))
+            val mini = context.widgetViews(Bundle(),now,mini=true).apply(context,FrameLayout(context))
+            assertEquals(2,mini.findViewById<android.view.ViewGroup>(R.id.widget_rows).childCount)
+            assertEquals("3",mini.findViewById<TextView>(R.id.pair_number).text.toString())
             val view = render()
             assertEquals(android.view.View.VISIBLE,view.findViewById<TextView>(R.id.widget_countdown).visibility)
             assertEquals("3",view.findViewById<TextView>(R.id.pair_number).text.toString())
             prefs.edit().putBoolean("showTime",false).apply()
             assertEquals(android.view.View.GONE,render().findViewById<TextView>(R.id.widget_countdown).visibility)
         }
+    }
+
+    @Test fun archiveSummaryAndCrossCheck() {
+        val monday = java.time.LocalDate.of(2026,12,14)
+        val weeks = sample
+        val pages = SchedulePages(weeks)
+        val stats = weekStats(pages,0,monday,null)
+        assertTrue(stats.pairs > 0)
+        assertTrue(stats.changed >= 3)
+        assertNull(stats.minutes)
+        val next = JSONArray().put(weeks.getJSONObject(1))
+        val archive = JSONObject(archiveWeeks(weeks,monday,next,monday.plusWeeks(1),"saved",null))
+        assertTrue(archive.has(monday.toString()))
+        assertEquals(1,archive.length())
+        val copy = sample
+        val day = copy.getJSONObject(0).put("monday",monday.toString()).getJSONArray("days").getJSONObject(0)
+        val backup = RaspData(copy,"",1)
+        val rows = pages.rows(0,0,true)
+        assertEquals(emptyList<Int>(),differencesForDay(rows,backup,monday))
+        day.getJSONArray("lessons").getJSONObject(0).put("room","999")
+        assertEquals(listOf(1),differencesForDay(rows,backup,monday))
     }
 
     @Test fun snapshotReadCost() {

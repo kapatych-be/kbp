@@ -1,6 +1,8 @@
 package by.kbp.schedule
 
 import android.net.Uri
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.alpha
 import android.net.ConnectivityManager
 import android.net.Network
@@ -544,6 +546,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val directory = rememberRaspDirectory(online, today)
+        WarmGroups(if (choosing) "" else group, listOf(homeGroup) + subscriptions.keys,directory,today,online && !imported)
         val alternative = rememberRasp(group, directory[group]?.id, today, online && !choosing && !imported, reload)
         var preferRasp by rememberSaveable(group) { mutableStateOf<Boolean?>(null) }
         var recovering by remember(cache) { mutableStateOf(false) }
@@ -587,6 +590,7 @@ class MainActivity : ComponentActivity() {
         val feedback = remember(cache,reload) { SnackbarHostState() }
         fun refreshFromGesture() {
             if (loading) return
+            tick()
             pulled = true
             file = null
             manualRefresh = true
@@ -599,13 +603,19 @@ class MainActivity : ComponentActivity() {
             }
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.safeDrawing),contentAlignment = Alignment.TopCenter) {
+            var settingsOpen by rememberSaveable(cache) { mutableStateOf(false) }
             var panel by rememberSaveable(cache) { mutableStateOf("") }
             var showTime by remember { mutableStateOf(prefs.getBoolean("showTime",true)) }
             var dense by remember { mutableStateOf(prefs.getBoolean("dense", false)) }
             var sharing by remember(cache) { mutableStateOf(false) }
             var menu by remember(cache) { mutableStateOf(false) }
             val canReturn = choosing && pickerHasParent && group.isNotEmpty() && groups.has(group)
-            val openDate = intent.getLongExtra("openDate", -1L).takeIf {
+            val shortcut = if (today.toEpochDay() == openedOn && (group == homeGroup || homeGroup.isBlank())) when(intent.action) {
+                "by.kbp.schedule.TODAY" -> studyDate(today)
+                "by.kbp.schedule.TOMORROW" -> studyDate(today.plusDays(1))
+                else -> null
+            } else null
+            val openDate = shortcut ?: intent.getLongExtra("openDate", -1L).takeIf {
                 it > 0 && today.toEpochDay() == openedOn && intent.getStringExtra("openGroup") == group
             }?.let { LocalDate.ofEpochDay(it) }
             val selection = rememberSelection(group, today)
@@ -617,9 +627,10 @@ class MainActivity : ComponentActivity() {
                     choosing = true
                 }
             }
+            Box(if (settingsOpen) Modifier.clearAndSetSemantics {} else Modifier) {
             BackPreview(choosing,
                 enabled = (canReturn || !choosing && (returnToPicker || displayed.length() == 0)) &&
-                    !alertDialog && !testing && !menu && panel.isEmpty() && directoryNotice.isEmpty(),
+                    !settingsOpen && !alertDialog && !testing && !menu && panel.isEmpty() && directoryNotice.isEmpty(),
                 back = goBack,
                 previous = {
                     Text(if (choosing) group else "Группы КБП", Modifier.padding(vertical = 14.dp),
@@ -636,10 +647,12 @@ class MainActivity : ComponentActivity() {
                 }
             ) {
                 when (panel) {
+                    "source" -> SourceSettings(preferRasp,useRasp,{ preferRasp = it }) { panel = "" }
                     "diagnostics" -> Diagnostics { panel = "" }
                     "github" -> GitHubSheet(online) { panel = "" }
                     "theme" -> ThemeDialog(theme, onTheme, dynamic, onDynamic) { panel = "" }
                     "history" -> HistoryDialog(group) { panel = "" }
+                    "archive" -> ArchiveSheet(prefs.getString("archive:$group",null)) { panel = "" }
                     "time" -> TimeSettings(homeGroup,showTime,{
                         showTime = it
                         prefs.edit().putBoolean("showTime",it).apply()
@@ -688,38 +701,18 @@ class MainActivity : ComponentActivity() {
                         IconButton(onClick = { menu = true }) { Glyph("Действия", 2) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(if (loading) "Загрузка…" else "Обновить") },
-                                enabled = !loading, onClick = { menu = false; manualRefresh = true; file = null; reload++ })
-                            if (!choosing && alternative != null && !imported && weeks.length() > 0) {
-                                DropdownMenuItem(text = { Text(if (useRasp) "Вернуться к kbp.by" else "Расписание rasp.kbp.by") },
-                                    onClick = { preferRasp = !useRasp; menu = false })
-                            }
+                                enabled = !loading, onClick = { menu = false; tick(); manualRefresh = true; file = null; reload++ })
                             if (!choosing && displayed.length() > 0) {
                                 DropdownMenuItem(text = { Text("Поделиться картинкой") }, enabled = !sharing,
                                     onClick = { menu = false; sharing = true })
-                                DropdownMenuItem(text = { Text("Компактный вид") }, trailingIcon = {
-                                    Switch(checked = dense, onCheckedChange = null)
-                                }, onClick = {
-                                    dense = !dense
-                                    prefs.edit().putBoolean("dense", dense).apply()
-                                    menu = false
-                                })
                             }
                             if (!choosing) DropdownMenuItem(text = { Text("История изменений") },
                                 onClick = { menu = false; panel = "history" })
-                            DropdownMenuItem(text = { Text("Время пар") }, onClick = { menu = false; panel = "time" })
-                            DropdownMenuItem(text = { Text("Виджет") }, onClick = { menu = false; panel = "widget" })
-                            DropdownMenuItem(text = { Text("Тема") }, onClick = { menu = false; panel = "theme" })
-                            if (!choosing) DropdownMenuItem(text = { Text("Импорт из файла") },
-                                onClick = { menu = false; openFile() })
-                            DropdownMenuItem(text = { Text("Как пользоваться") },
-                                onClick = { menu = false; onHelp() })
-                            if (BuildConfig.RELEASES_REPO.isNotBlank())
-                                DropdownMenuItem(text = { Text("GitHub и обновления") },
-                                    onClick = { menu = false; panel = "github" })
-                            DropdownMenuItem(text = { Text("Диагностика") },
-                                onClick = { menu = false; panel = "diagnostics" })
-                            DropdownMenuItem(text = { Text("Открыть сайт КБП") },
-                                onClick = { menu = false; openSite() })
+                            if (!choosing) DropdownMenuItem(text = { Text("Архив недель") },
+                                onClick = { menu = false; panel = "archive" })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Настройки") },
+                                onClick = { menu = false; settingsOpen = true })
                         }
                     }
                 }
@@ -751,7 +744,26 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            if (choosing) SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
+            }
+            if (settingsOpen) {
+                androidx.activity.compose.BackHandler(panel.isEmpty() && !alertDialog && !testing) { settingsOpen = false }
+                SettingsScreen(theme,dynamic,dense,showTime,homeGroup,alertGroup.takeIf { groups.has(it) },
+                    alertStatus,group.takeUnless { choosing },
+                    if (choosing || alternative == null || imported || weeks.length() == 0) null
+                    else (if (preferRasp == null) "Автоматически · " else "") + if (useRasp) "rasp.kbp.by" else "kbp.by",
+                    compact = { dense = it; prefs.edit().putBoolean("dense",it).apply() },
+                    open = { item ->
+                        when (item) {
+                            "alerts" -> alertDialog = true
+                            "help" -> onHelp()
+                            "file" -> { settingsOpen = false; picker.launch(arrayOf("text/html","application/xhtml+xml")) }
+                            "site" -> runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
+                                .onFailure { android.widget.Toast.makeText(this@MainActivity,"Не удалось открыть браузер",android.widget.Toast.LENGTH_SHORT).show() }
+                            else -> panel = item
+                        }
+                    },close = { settingsOpen = false })
+            }
+            if (choosing && !settingsOpen) SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
             SnackbarHost(releases, Modifier.align(Alignment.TopCenter))
         }
     }
@@ -787,10 +799,26 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
         List(weeks.length()) { weekStart(weeks.getJSONObject(it).optString("title"),anchor) }
     }
     val preferred = preferredWeek(starts,target)
-    val requested = openDate?.let { preferredWeek(starts, it) } ?: -1
+    val settings = androidx.compose.ui.platform.LocalContext.current.schedulePrefs
+    val page = remember(weeks) { SchedulePages(weeks) }
+    val followDay = settings.getBoolean("nextDay",false)
+    val autoMinute = minuteNow(followDay && !preview && openDate == null)
+    val autoDate = remember(page, supplement, today, preferred, openDate, autoMinute) {
+        if (openDate != null || preferred < 0 || target != today || autoMinute == null || selection.day.value >= 0 || selection.title.value != null) null
+        else {
+            val d = today.dayOfWeek.value - 1
+            val numbers = page.rows(preferred,d,true).filterNot { it.entry.subject.cancelled() }.map { it.number }
+            val bells = supplement?.times(starts[preferred],d).bells()
+            val line = Timeline(numbers,bells,null)
+            val now = autoMinute
+            studyDate(today.plusDays(1)).takeIf { line.complete && now >= line.schedule.last().end && preferredWeek(starts,it) >= 0 }
+        }
+    }
+    val requestedDate = openDate ?: autoDate
+    val requested = requestedDate?.let { preferredWeek(starts, it) } ?: -1
     var manualTitle by selection.title
     var day by selection.day
-    val selectedDay = if (day >= 0) day else (if (requested >= 0) openDate!! else target).dayOfWeek.value - 1
+    val selectedDay = if (day >= 0) day else (if (requested >= 0 && manualTitle == null) requestedDate!! else target).dayOfWeek.value - 1
     val initialWeek = (0 until weeks.length()).firstOrNull {
         weeks.getJSONObject(it).optString("title") == manualTitle
     } ?: if (requested >= 0 && manualTitle == null) requested else preferred.coerceAtLeast(0)
@@ -798,14 +826,13 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
     val scope = rememberCoroutineScope()
     val tick = selectionTick()
     var showChanges by selection.changes
-    val page = remember(weeks) { SchedulePages(weeks) }
     val lite = LocalLite.current
     fun selectWeek(i: Int) {
         if (i in 0 until weeks.length()) scope.launch {
             if (lite) pager.scrollToPage(i) else pager.animateScrollToPage(i, animationSpec = ScheduleMotion.calendar())
         }
     }
-    LaunchedEffect(weeks, today) {
+    LaunchedEffect(weeks, today, requestedDate) {
         if (pager.settledPage != initialWeek) pager.scrollToPage(initialWeek)
         snapshotFlow { pager.settledPage }.drop(1).collect { settled ->
             if (settled in 0 until weeks.length()) {
@@ -870,7 +897,14 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                     context.refreshWidgets()
             }
             var sheet by rememberSaveable(date?.toString()) { mutableStateOf(false) }
-            if (sheet && pager.settledPage == current) BellsSheet(date,bells,line) { sheet = false }
+            if (sheet && pager.settledPage == current) {
+                val stats = remember(page,current,supplement) { weekStats(page,current,start,supplement) }
+                BellsSheet(date,bells,line,stats,showTime) { sheet = false }
+            }
+            val mismatch = remember(page,date,supplement,secondary,showChanges) {
+                if (secondary || date == null || supplement == null || !showChanges) emptyList()
+                else differencesForDay(rows,supplement,date)
+            }
             val pending = remember(unseen, start, index) {
                 val prefix = "${start?.plusDays(index.toLong())}/"
                 unseen.filter { it.startsWith(prefix) }.map { it.substringAfter('/') }.toSet()
@@ -896,6 +930,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                     enabled = preferred >= 0, onClickLabel = "Вернуться к текущей дате"
                                 ) {
                                     if (current == preferred && index != target.dayOfWeek.value - 1) tick()
+                                    manualTitle = weeks.getJSONObject(preferred).optString("title")
                                     day = target.dayOfWeek.value - 1
                                     selectWeek(preferred)
                                 }, contentAlignment = Alignment.Center) {
@@ -930,6 +965,11 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                         val shape = MaterialTheme.shapes.large
                                         Spacer(Modifier.width(cell).fillMaxHeight().graphicsLayer {
                                             translationX = indicator.value * sizePx
+                                            if (!lite) {
+                                                val stretch = kotlin.math.abs(indicator.value-index).coerceAtMost(1f)
+                                                scaleX = 1f + .16f * stretch
+                                                scaleY = 1f - .09f * stretch
+                                            }
                                         }.padding(1.dp).background(colors.onPrimary.copy(alpha = .12f), shape)
                                             .border(1.5.dp, colors.onPrimary, shape))
                                     }
@@ -944,7 +984,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                                 if (changedDays[i]) "Есть замены" else null).joinToString(", ")
                                             Box(Modifier.width(cell).heightIn(min = 48.dp)
                                                 .selectable(selected, interactionSource = null, indication = null,
-                                                    role = Role.Tab, onClick = { if (selectedDay != i) { tick(); day = i } })
+                                                    role = Role.Tab, onClick = { if (selectedDay != i) { tick(); manualTitle = title; day = i } })
                                                 .semantics { contentDescription = label },
                                                 contentAlignment = Alignment.Center) {
                                                 Column(Modifier.clearAndSetSemantics {}.padding(top = 6.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -976,9 +1016,9 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                     else -> ""
                 }
                 val heading: @Composable () -> Unit = {
-                    Column(Modifier.clickable(enabled = showTime, onClickLabel = "Все звонки") { sheet = true }) {
+                    Column(Modifier.clickable(onClickLabel = "Сводка недели и звонки") { sheet = true }) {
                         Text(weekdays[index], style = type.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(line.summary(date == today) + if (showTime) "  ›" else "", style = type.bodyMedium,
+                        Text(line.summary(date == today) + "  ›", style = type.bodyMedium,
                             color = if (showTime) colors.primary else colors.onSurfaceVariant)
                         if (status.isNotEmpty()) Text(status.removePrefix(" · "),style = type.labelMedium,color = colors.onSurfaceVariant)
                     }
@@ -1002,12 +1042,25 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
             if (!compact) dayHeader()
             // A day has only a handful of pairs. Reuse row slots across dates.
             val listState = key(current, index) { rememberScrollState() }
+            var top by remember(current,index) { mutableFloatStateOf(Float.NaN) }
+            var focusY by remember(current,index) { mutableIntStateOf(-1) }
+            var scrolled by remember(current,index) { mutableStateOf(false) }
+            LaunchedEffect(focusY, top, listState.viewportSize) {
+                if (!preview && !scrolled && focusY >= 0 && top.isFinite() && listState.viewportSize > 0) {
+                    val offset = focusY - top.toInt()
+                    scrolled = true
+                    if (listState.value == 0 && !listState.isScrollInProgress && offset > listState.viewportSize * .55f)
+                        listState.scrollTo((offset - listState.viewportSize/5).coerceAtLeast(0))
+                }
+            }
             PullToRefreshBox(refreshing, refresh, Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.fillMaxSize().verticalScroll(listState).padding(bottom = 12.dp)) {
+                Column(Modifier.fillMaxSize().onGloballyPositioned { top = it.positionInRoot().y }.verticalScroll(listState).padding(bottom = 12.dp)) {
                     if (compact) {
                         calendar()
                         dayHeader()
                     }
+                    if (mismatch.isNotEmpty()) Text("Источники расходятся · № " + mismatch.joinToString() + ". Показан kbp.by.",
+                        style = type.bodySmall,color = colors.tertiary)
                     if (preferred < 0) {
                         Text("Нет данных на ${target.format(DateTimeFormatter.ofPattern("dd.MM"))}. Открыта сохранённая неделя.",
                             style = type.bodySmall, color = colors.onSurfaceVariant)
@@ -1032,15 +1085,17 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                             }
                             if (i > 0 && row.first) {
                                 val gap = line.gap(row.number)
-                                if (gap > 0) Text((if (row.number - rows[i-1].number > 1) "Окно" else "Перемена") +
+                                if (gap > 0) Text((if (row.number - (rows.getOrNull(i-1)?.number ?: row.number) > 1) "Окно" else "Перемена") +
                                     " · " + durationLabel(gap), Modifier.padding(start = 48.dp,top = 4.dp,bottom = 4.dp),
                                     style = type.labelSmall, color = colors.onSurfaceVariant)
                                 else HorizontalDivider(Modifier.padding(start = 48.dp),color = colors.outlineVariant)
                             }
-                            var expanded by rememberSaveable(title,index,number,before) { mutableStateOf(false) }
-                            val action = if (!added && full?.teacher.isNullOrBlank()) Modifier else Modifier.clickable(
-                                onClickLabel = if (expanded) "Скрыть подробности" else "Показать подробности"
-                            ) { expanded = !expanded }.semantics { stateDescription = if (expanded) "Раскрыто" else "Свёрнуто" }
+                            var expanded by remember(title,index,row) { mutableStateOf(false) }
+                            if (expanded) PairSheet(row,full,slot?.text) { expanded = false }
+                            val action = Modifier.clickable(onClickLabel = "Подробности пары") { expanded = true }
+                                .then(if (row.first && slot != null && slot == (line.active ?: line.next))
+                                    Modifier.onGloballyPositioned { if (!scrolled) focusY = it.positionInRoot().y.toInt() } else Modifier)
+                                .replacementPulse(added && showChanges && number in pending, row)
                             val emphasis = when {
                                 active -> Modifier.background(colors.primaryContainer, MaterialTheme.shapes.large).padding(10.dp)
                                 past -> Modifier.alpha(0.68f)
@@ -1075,7 +1130,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                             }
                                         }
                                         Text(full?.name ?: subject, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        if (teacher.isNotBlank()) Text(if (expanded && !full?.teacher.isNullOrBlank()) full!!.teacher else teacher, style = if (dense) type.bodySmall else type.bodyMedium, color = colors.onSurfaceVariant)
+                                        if (teacher.isNotBlank()) Text(teacher, style = if (dense) type.bodySmall else type.bodyMedium, color = colors.onSurfaceVariant)
                                         if (scale > 1.3f && room.isNotBlank()) Text("Ауд. $room", color = colors.onSurfaceVariant)
                                     }
                                     if (room.isNotBlank() && scale <= 1.3f) {
@@ -1086,11 +1141,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                         }
                                     }
                                 }
-                                if (added) AnimatedVisibility(visible = expanded) {
-                                    Text(if (before.isBlank()) "Раньше в это время пары не было" else "Было · $before",
-                                        Modifier.padding(start = (if (dense) 28.dp else 36.dp) * scale + 12.dp, top = 6.dp),
-                                        style = type.bodyMedium, color = colors.tertiary)
-                                }
+
                             }
                         }
                     }
