@@ -19,7 +19,9 @@ internal fun differences(previous: Plan, current: Plan, dates: Collection<LocalD
         val old = previous[date] ?: return@flatMap emptyList()
         val new = current[date] ?: return@flatMap emptyList()
         (old.keys + new.keys).sortedBy { it.toIntOrNull() }.mapNotNull { slot ->
-            if (old[slot] == new[slot]) null else Change(date,slot,old[slot],new[slot])
+            val before = old[slot]?.takeUnless { it.cancelled() }
+            val after = new[slot]?.takeUnless { it.cancelled() }
+            if (before?.comparisonKey() == after?.comparisonKey()) null else Change(date,slot,before,after)
         }
     }
 }

@@ -1,6 +1,9 @@
 package by.kbp.schedule
 
 import androidx.compose.material3.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import org.json.*
 import java.time.*
@@ -35,19 +38,22 @@ internal fun differencesForDay(rows: List<PairRow>, backup: RaspData, date: Loca
     return (main.keys + other.keys).sorted().filter { n ->
         val a = main[n].orEmpty()
         val b = other[n].orEmpty()
+        val remaining = b.toMutableList()
         a.size != b.size || a.any { row ->
-            b.none { item ->
+            val match = remaining.indexOfFirst { item ->
                 val full = norm(item.getString("subject"))
                 val short = norm(row.entry.subject)
                 var i = 0
                 for (ch in full) if (short.getOrNull(i) == ch) i++
                 val room = item.optString("room")
-                val teacher = norm(item.optString("details").substringBefore(" · ").substringBefore(' '))
-                val surname = norm(row.entry.details.substringBefore(" · ").substringBefore(' '))
+                val teacher = norm(item.optString("details").spaceInitials().substringBefore(" · ").substringBefore(' '))
+                val surname = norm(row.entry.details.spaceInitials().substringBefore(" · ").substringBefore(' '))
                 (room.isBlank() || row.entry.room.isBlank() || norm(room) == norm(row.entry.room)) &&
                     (teacher.isBlank() || surname.isBlank() || teacher == surname) &&
-                    (i == short.length || short.take(3) == full.take(3))
+                    (i == short.length || full == short)
             }
+            if (match >= 0) remaining.removeAt(match)
+            match < 0
         }
     }
 }
@@ -55,13 +61,13 @@ internal fun differencesForDay(rows: List<PairRow>, backup: RaspData, date: Loca
 @Composable
 internal fun PairSheet(row: PairRow, info: FullInfo?, interval: String?, close: () -> Unit) {
     val entry = row.entry
-    SettingsSheet("${row.number}-я пара" + (interval?.let { " · $it" } ?: ""),close) {
+    SettingsSheet("${row.number}-я пара" + (interval?.let { " · $it" } ?: ""),close,dismissIcon = true) {
         Text(info?.name ?: entry.subject,style = MaterialTheme.typography.titleLarge)
         val teacher = info?.teacher?.takeIf { it.isNotBlank() } ?: entry.details.split(" · ").filterNot { it == entry.room }.joinToString(" · ")
         if (teacher.isNotBlank()) Text(teacher)
         if (entry.room.isNotBlank()) Text("Аудитория ${entry.room}",color = MaterialTheme.colorScheme.primary)
         if (entry.added) Text(if (entry.before.isBlank()) "Дополнительная пара" else "Было · ${entry.before}")
-        TextButton(close) { Text("Закрыть") }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -99,6 +105,35 @@ internal fun ArchiveSheet(raw:String?, close:()->Unit) {
                     for (r in rows) Text("${r.number}. ${r.entry.subject} · ${r.entry.details}")
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun DifferenceSheet(date:LocalDate, slots:List<Int>, primary:List<PairRow>, backup:RaspData,
+    secondary:Boolean, useDetails:()->Unit, close:()->Unit) {
+    val items = backup.day(date)?.getJSONArray("lessons")?.entries().orEmpty()
+    SettingsSheet("Расхождения · " + date.format(dayFormat),close,dismissIcon = true) {
+        Text("В расписании показан " + if (secondary) "rasp.kbp.by" else "kbp.by")
+        for (slot in slots) {
+            Surface(shape = MaterialTheme.shapes.large,color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("$slot-я пара",style = MaterialTheme.typography.titleMedium)
+                    Text("kbp.by",style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.primary)
+                    Text(primary.filter { it.number == slot }.joinToString("\n") {
+                        listOf(it.entry.subject,it.entry.details).filter(String::isNotBlank).joinToString(" · ")
+                    }.ifBlank { "Пары нет" })
+                    HorizontalDivider()
+                    Text("rasp.kbp.by",style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.primary)
+                    Text(items.filter { it.optInt("number") == slot }.joinToString("\n") {
+                        listOf(it.optString("subject"),it.optString("details")).filter(String::isNotBlank).joinToString(" · ")
+                    }.ifBlank { "Пары нет" })
+                }
+            }
+        }
+        Text("Можно оставить расписание kbp.by для всех групп, а с rasp.kbp.by брать только названия предметов, время и курс. Сверка и резервное переключение отключатся.")
+        FilledTonalButton(onClick = { close(); useDetails() },modifier = Modifier.fillMaxWidth()) {
+            Text("Оставить расписание kbp.by")
         }
     }
 }

@@ -87,6 +87,52 @@ class ExtrasDeviceTest {
         assertEquals(listOf(1),differencesForDay(rows,backup,monday))
     }
 
+    @Test fun supplementIgnoresRoomAndTeacherButRejectsAmbiguousNames() {
+        val weeks = sample
+        val monday = java.time.LocalDate.of(2026,12,14)
+        val lesson = weeks.getJSONObject(0).put("monday",monday.toString())
+            .getJSONArray("days").getJSONObject(0).getJSONArray("lessons").getJSONObject(0)
+        lesson.put("subject","Основы торговой деятельности").put("room","999").put("fullTeacher","Другой преподаватель")
+        val backup = RaspData(weeks,"",0)
+        val names = listOf("Основы торговой деятельности", "Основы права")
+        assertEquals(FullInfo("Основы торговой деятельности",""),names.resolveSubject("ОснТоргДеят"))
+        assertNull(names.resolveSubject("Осн"))
+        assertNull(names.resolveSubject("Химия"))
+        val rows = SchedulePages(sample).rows(0,0,true)
+        assertEquals(listOf(1),differencesForDay(rows,backup,monday))
+        assertTrue(differencesForDay(rows,backup,monday.plusWeeks(3)).isEmpty())
+    }
+
+    @Test fun limitedModeNeverUsesBackupLessonsInWidget() {
+        val data = JSONObject().put("weeks",sample).put("saved","14.12.2026 10:00").put("timestamp",1)
+        prefs.edit().putString("selected","Л-591").putString("rasp:Л-591",data.toString()).putBoolean(DETAILS_ONLY,true).apply()
+        inst.runOnMainSync {
+            val view = context.widgetViews(Bundle(),LocalDateTime.of(2026,12,14,10,9)).apply(context,FrameLayout(context))
+            assertEquals(0,view.findViewById<android.view.ViewGroup>(R.id.widget_rows).childCount)
+        }
+    }
+
+    @Test fun oldSecondWeekRestoresOnlyMirroredGaps() {
+        val data = sample
+        val first = data.getJSONObject(0).getJSONArray("days").getJSONObject(1)
+        val second = data.getJSONObject(1)
+        val days = second.getJSONArray("days")
+        val originals = JSONArray()
+        repeat(6) { originals.put(JSONArray(days.getJSONObject(it).getJSONArray("lessons").toString())) }
+        second.put("original",originals)
+        val tuesday = days.getJSONObject(1).getJSONArray("lessons")
+        val size = tuesday.length()
+        val at = size-1
+        val oldSlot = tuesday.getJSONObject(at).getString("number")
+        first.put("lessons",JSONArray().put(JSONObject().put("number",oldSlot).put("added",true).put("subject","Пара снята")))
+        tuesday.remove(at)
+        fun count() = ScheduleSnapshot.read(data.toString())!!.getJSONObject(1).getJSONArray("days")
+            .getJSONObject(1).getJSONArray("lessons").length()
+        assertEquals(size,count())
+        days.getJSONObject(1).put("published",true)
+        assertEquals(size-1,count())
+    }
+
     @Test fun snapshotReadCost() {
         val json = sample.toString()
         val cached = requireNotNull(ScheduleSnapshot.read(json))

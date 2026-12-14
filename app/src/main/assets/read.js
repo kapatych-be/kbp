@@ -20,6 +20,10 @@ function readSchedule(document = window.document) {
     const count = columns(slots[0]).length
     if (!count || count > 7 || slots.some(r => columns(r).length !== count)) continue
     const days = names.slice(0,count).map(name => ({name,lessons:[]}))
+    const markers = table.querySelector('tr.zamena')
+    if (markers) days.forEach((day,i) => {
+      day.published = !!markers.cells[i+1]?.querySelector('input.ch_moves')
+    })
     const original = names.slice(0,count).map(() => [])
     let changed = false
     for (const row of slots) {
@@ -30,7 +34,10 @@ function readSchedule(document = window.document) {
           const details = [...p.querySelectorAll('.teacher,.place,.extra')]
             .map(clean).filter(Boolean).join(' · ')
           const added = p.matches('.added')
-          const removed = p.matches('.removed')
+          // KBP sometimes repeats the preceding week's removal flags on a
+          // day with no published changes. Keep the base timetable there.
+          if (days[i].published === false && added) continue
+          const removed = days[i].published !== false && p.matches('.removed')
           const lesson = {number:clean(row.cells[0]),subject,details,added,room:clean(p.querySelector('.place'))}
           if (!removed) days[i].lessons.push(lesson)
           if (!added) original[i].push(lesson)

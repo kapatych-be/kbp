@@ -43,6 +43,9 @@ internal fun parseRaspWeek(html: String, name: String, id: String, start: LocalD
     require(offset >= 0)
     val raw = JSONTokener(payload.substring(offset)).nextValue() as JSONObject
     require(raw.getString("mode") == "group" && start.dayOfWeek == DayOfWeek.MONDAY)
+    val loaded = raw.optJSONArray("loadedDays")?.let { values ->
+        (0 until values.length()).map { values.getString(it).removePrefix("\$D").substringBefore('T') }.toSet()
+    }
     val dates = raw.getJSONArray("weekDates")
     val bells = raw.getJSONArray("bellTimesByDay")
     require(dates.length() == 6 && bells.length() == 6)
@@ -92,7 +95,7 @@ internal fun parseRaspWeek(html: String, name: String, id: String, start: LocalD
             if (clock.matches(a) && clock.matches(b) && a < b) times.put(slot, "$a–$b")
         }
         originals.put(lessons(original))
-        days.put(JSONObject().put("name",names[i]).put("lessons",lessons(actual)).put("times",times))
+        days.put(JSONObject().put("published",loaded?.contains(date)).put("name",names[i]).put("lessons",lessons(actual)).put("times",times))
     }
     val title = "${start.dayOfMonth} — ${start.plusDays(5).format(dateText)}"
     val result = JSONObject().put("title",title).put("days",days).put("monday",start.toString())
@@ -191,7 +194,7 @@ internal fun rememberRasp(group: String, id: String?, today: LocalDate, online: 
         }
         result = cached
         if (!online || cached != null && cached.weeks.length() == 2 && reload == 0 &&
-            System.currentTimeMillis() - cached.timestamp in 0L until 900_000L) return@LaunchedEffect
+            System.currentTimeMillis() - cached.timestamp in 0L until 120_000L) return@LaunchedEffect
         val fresh = context.loadBackup(group,id,monday,cached)
         if (fresh != null) result = fresh
     }

@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReleasesTest {
+    @Test fun plainReleaseNotesAndFileSize() {
+        assertEquals("Виджет\nТаймер", releaseNotes("## Новое\n- **Виджет**\n* Таймер\n## Установка\nСкачайте APK"))
+        assertEquals("",releaseNotes("null"))
+        assertEquals(10,releaseNotes((1..15).joinToString("\n")).lines().size)
+        assertEquals("1,6 МБ",apkSize(1552057))
+        assertEquals("800 КБ",apkSize(800000))
+    }
+
     @Test fun githubResponses() {
         assertEquals(ReleaseResult.Stable("v1.0.1"), releaseResult(200, "v1.0.1"))
         assertEquals(ReleaseResult.Unsupported, releaseResult(200, "v1.1-beta"))

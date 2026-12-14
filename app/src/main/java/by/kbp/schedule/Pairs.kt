@@ -20,3 +20,10 @@ private val removedLesson = Regex(
 )
 
 internal fun String.pairWording(): String = removedLesson.replace(this, "Пара снята")
+
+// Some KBP rows omit the space between the surname and dotted initials.
+private val attachedInitial = Regex("""(?<=\p{Ll})(?=\p{Lu}\.)""")
+internal fun String.spaceInitials() = attachedInitial.replace(this, " ")
+
+internal fun String.comparisonKey() = lowercase().replace('ё','е')
+    .filterNot { it.isWhitespace() || it == '.' }

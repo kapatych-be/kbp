@@ -25,7 +25,7 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
 }
 
 @Composable
-private fun Option(title: String, note: String = "", click: () -> Unit) {
+internal fun Option(title: String, note: String = "", click: () -> Unit) {
     Surface(onClick = click, color = androidx.compose.ui.graphics.Color.Transparent,
         shape = MaterialTheme.shapes.medium) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 10.dp),
@@ -88,19 +88,26 @@ internal fun SettingsScreen(theme:String, dynamic:Boolean, dense:Boolean, showTi
 }
 
 @Composable
-internal fun SourceSettings(selected:Boolean?, useRasp:Boolean, change:(Boolean?)->Unit, close:()->Unit) {
-    SettingsSheet("Источник расписания",close) {
-        Text("Сейчас используется " + if (useRasp) "rasp.kbp.by" else "kbp.by")
-        for ((key,name) in listOf(null to "Автоматически", false to "kbp.by",true to "rasp.kbp.by")) {
-            Surface(onClick = { change(key); close() },shape = MaterialTheme.shapes.large,
-                color = if (key == selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
-                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(key == selected,null)
-                    Text(name,Modifier.padding(start = 12.dp))
+internal fun SourceSettings(selected:Boolean?, detailsOnly:Boolean, available:Boolean,
+    change:(Boolean?,Boolean)->Unit, close:()->Unit) {
+    SettingsSheet("Источник расписания",close,dismissIcon = true) {
+        Text("Для всех групп",style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.primary)
+        Setting("Только названия, время и курс с rasp.kbp.by",detailsOnly) { change(null,it) }
+        Text("Пары, замены, преподаватели и аудитории — с kbp.by. Без сверки и автоматического перехода на второй сайт. Если kbp.by недоступен, останется сохранённое расписание.",
+            style = MaterialTheme.typography.bodyMedium,color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!detailsOnly && available) {
+            HorizontalDivider()
+            Text("Для открытой группы",style = MaterialTheme.typography.labelLarge,color = MaterialTheme.colorScheme.primary)
+            for ((key,name) in listOf(null to "Автоматически", false to "kbp.by",true to "rasp.kbp.by")) {
+                Surface(onClick = { change(key,false); close() },shape = MaterialTheme.shapes.large,
+                    color = if (key == selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(key == selected,null)
+                        Text(name,Modifier.padding(start = 12.dp))
+                    }
                 }
             }
         }
-        Text("В автоматическом режиме приложение возвращается на kbp.by после восстановления сайта. Ручной выбор действует для открытой группы.")
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
     }
 }

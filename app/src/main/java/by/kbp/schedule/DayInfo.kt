@@ -104,3 +104,30 @@ internal fun TimeSettings(home: String, visible: Boolean, change: (Boolean) -> U
         Spacer(Modifier.height(16.dp))
     }
 }
+
+// Resolve abbreviations by subject alone, independently of rooms, staff and substitutions.
+internal fun RaspData.subjectNames(): List<String> = buildSet {
+    fun collect(items:JSONArray) {
+        repeat(items.length()) { add(items.getJSONObject(it).getString("subject")) }
+    }
+    repeat(weeks.length()) { w ->
+        val week = weeks.getJSONObject(w)
+        repeat(6) { d ->
+            collect(week.getJSONArray("days").getJSONObject(d).getJSONArray("lessons"))
+            week.optJSONArray("original")?.optJSONArray(d)?.let(::collect)
+        }
+    }
+}.toList()
+
+internal fun List<String>.resolveSubject(short:String):FullInfo? {
+    fun norm(s:String) = s.lowercase().replace('ё','е').filter(Char::isLetterOrDigit)
+    val token = norm(short)
+    if (token.length < 3 || short.cancelled()) return null
+    val match = singleOrNull {
+        val full = norm(it)
+        var i = 0
+        for (c in full) if (token.getOrNull(i) == c) i++
+        full.startsWith(token.take(3)) && i == token.length
+    } ?: return null
+    return FullInfo(match,"")
+}

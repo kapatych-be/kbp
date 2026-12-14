@@ -52,12 +52,15 @@ internal fun Context.scheduleColors(dark: Boolean, dynamic: Boolean = schedulePr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsSheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsSheet(title: String, close: () -> Unit, dismissIcon: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                if (dismissIcon) FilledTonalIconButton(onClick = close) { Glyph("Закрыть",4,20) }
+            }
             content()
             Spacer(Modifier.height(6.dp))
         }

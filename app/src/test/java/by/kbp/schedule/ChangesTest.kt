@@ -10,6 +10,15 @@ class ChangesTest {
     private val old = mapOf(mon to mapOf("1" to "Алгебра", "2" to "Физика"))
     private val new = mapOf(mon to mapOf("1" to "Алгебра · 302", "3" to "Химия"))
 
+    @Test fun equivalentTeacherSpellingAndCancellation() {
+        val a = mapOf(mon to mapOf("3" to "Математика · ВоробьеваИ.В. · 308","7" to "Пара снята"))
+        val b = mapOf(mon to mapOf("3" to "Математика · Воробьёва И. В. · 308"))
+        assertTrue(changes(a,b,sun).isEmpty())
+        assertEquals("Воробьева И.В.", "ВоробьеваИ.В.".spaceInitials())
+        assertFalse(comparableChecks(1000L,200000L,200000L))
+        assertTrue(comparableChecks(1000L,2000L,3000L))
+    }
+
     @Test fun noBaselineOrNoChange() {
         assertTrue(changes(emptyMap(),new,sun).isEmpty())
         assertTrue(changes(new,new,sun).isEmpty())

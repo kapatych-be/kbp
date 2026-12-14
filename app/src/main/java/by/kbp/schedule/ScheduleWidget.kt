@@ -110,8 +110,10 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
             ScheduleSnapshot.read(json)?.let { saved to it }
         }
         val backup = savedRasp(home)
-        val reserve = if (snapshot == null) backup else null
-        val archive = reserve == null && snapshot == null && home == "Л-591" && url?.endsWith("id=28") == true
+        val limited = prefs.getBoolean(DETAILS_ONLY,false)
+        val names = if (limited) backup?.subjectNames() else null
+        val reserve = if (snapshot == null && !limited) backup else null
+        val archive = !limited && reserve == null && snapshot == null && home == "Л-591" && url?.endsWith("id=28") == true
         val data = snapshot?.second ?: reserve?.weeks ?: if (archive)
             JSONArray(assets.open("sample28.json").bufferedReader().use { it.readText() }) else null
         if (data != null) {
@@ -197,12 +199,13 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                         val mark = if (focus?.number == entry.optInt("number")) "› " else if (entry.optBoolean("added")) "↻ " else ""
                         val row = RemoteViews(packageName, R.layout.widget_pair)
                         row.setTextViewText(R.id.pair_number,entry.getString("number"))
-                        row.setTextViewText(R.id.pair_subject,mark + entry.getString("subject").pairWording())
+                        val subject = entry.getString("subject").pairWording()
+                        row.setTextViewText(R.id.pair_subject,mark + (names?.resolveSubject(subject)?.name ?: subject))
                         if (compact) {
                             row.setViewPadding(R.id.pair_row, 0, 0, 0, 0)
                             row.setTextViewTextSize(R.id.pair_subject, android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
                         }
-                        val teacher = entry.optString("details").split(" · ").filter { it != room }.joinToString(" · ")
+                        val teacher = entry.optString("details").spaceInitials().split(" · ").filter { it != room }.joinToString(" · ")
                         if (teachers && teacher.isNotBlank()) {
                             row.setViewVisibility(R.id.pair_teacher, View.VISIBLE)
                             row.setTextViewText(R.id.pair_teacher, teacher)

@@ -69,17 +69,23 @@ internal fun Context.setAlerts(enabled: Boolean, url: String, group: String) {
     saveSubscriptions(current + (group to url))
 }
 
-internal fun plan(weeks: JSONArray, anchor: LocalDate): Plan = buildMap {
+internal fun plan(weeks: JSONArray, anchor: LocalDate, confirmedOnly: Boolean = false): Plan = buildMap {
     for (i in 0 until weeks.length()) {
         val week = weeks.getJSONObject(i)
         val start = weekStart(week.optString("title"),anchor) ?: continue
         val days = week.getJSONArray("days")
         for (day in 0..5) {
-            val lessons = days.getJSONObject(day).getJSONArray("lessons")
+            val entry = days.getJSONObject(day)
+            if (confirmedOnly && !entry.optBoolean("published",true)) continue
+            val lessons = entry.getJSONArray("lessons")
             val slots = (0 until lessons.length()).map { lessons.getJSONObject(it) }
                 .groupBy { it.getString("number") }
                 .mapValues { (_, entries) -> entries.map {
-                    listOf(it.getString("subject").pairWording(),it.optString("details").pairWording()).filter(String::isNotBlank).joinToString(" · ")
+                    val details = it.optString("details").spaceInitials().pairWording()
+                    val room = it.optString("room")
+                    val parts = listOf(it.getString("subject").pairWording(),details,
+                        room.takeUnless { value -> details.split(" · ").contains(value) }.orEmpty())
+                    parts.filter(String::isNotBlank).joinToString(" · ")
                 }.sorted().joinToString(" / ") }
             put(start.plusDays(day.toLong()),slots)
         }
@@ -110,8 +116,8 @@ internal fun Context.prepareOnline(group: String, url: String, data: JSONArray, 
     if (anchor != null && old != null) {
         editor.putString("archive:$group",archiveWeeks(old,anchor,data,today,time.orEmpty(),prefs.getString("archive:$group",null)))
     }
-    val prior = if (old != null && anchor != null) plan(old, anchor) else null
-    val current = if (prior != null) plan(data, today) else emptyMap()
+    val prior = if (old != null && anchor != null && !time.startsWith("из файла")) plan(old, anchor) else null
+    val current = if (prior != null) plan(data, today, confirmedOnly = true) else emptyMap()
     val delta = if (prior == null) emptyList() else differences(prior, current)
     if (prior != null) {
         if (delta.isNotEmpty()) {

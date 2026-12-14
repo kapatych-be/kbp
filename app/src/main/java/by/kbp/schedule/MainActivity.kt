@@ -300,6 +300,7 @@ class MainActivity : ComponentActivity() {
         }
         var weeks by remember(cache) { mutableStateOf(initial.first) }
         var updated by remember(cache) { mutableStateOf(initial.second) }
+        var primaryChecked by remember(cache) { mutableLongStateOf(prefs.getLong("lastOnline:$url",0L)) }
         var visibleJson by remember(cache) { mutableStateOf(prefs.getString(cache,null)) }
         DisposableEffect(cache) {
             val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { store, key ->
@@ -312,6 +313,7 @@ class MainActivity : ComponentActivity() {
                             visibleJson = json
                         }
                     }
+                    primaryChecked = store.getLong("lastOnline:$url",0L)
                     updated = store.getString("time:$cache",null)
                 }
             }
@@ -549,6 +551,14 @@ class MainActivity : ComponentActivity() {
         WarmGroups(if (choosing) "" else group, listOf(homeGroup) + subscriptions.keys,directory,today,online && !imported)
         val alternative = rememberRasp(group, directory[group]?.id, today, online && !choosing && !imported, reload)
         var preferRasp by rememberSaveable(group) { mutableStateOf<Boolean?>(null) }
+        var detailsOnly by remember { mutableStateOf(prefs.getBoolean(DETAILS_ONLY,false)) }
+        fun setSource(prefer:Boolean?, limited:Boolean) {
+            preferRasp = prefer
+            detailsOnly = limited
+            prefs.edit().putBoolean(DETAILS_ONLY,limited).apply()
+            refreshWidgets()
+        }
+        val bothAvailable = !choosing && !imported && alternative != null && weeks.length() > 0 && updated != null
         var recovering by remember(cache) { mutableStateOf(false) }
         var retries by remember(cache) { mutableIntStateOf(0) }
         LaunchedEffect(cache, failed, online, loading, imported) {
@@ -567,8 +577,13 @@ class MainActivity : ComponentActivity() {
         }
         val fallback = !imported && (weeks.length() == 0 || updated == null ||
             ((failed || recovering) && (alternative?.timestamp ?: 0) > prefs.getLong("lastOnline:$url",0)))
-        val useRasp = alternative != null && !choosing && !imported && (weeks.length() == 0 || (preferRasp ?: fallback))
-        val displayed = if (useRasp) requireNotNull(alternative).weeks else weeks
+        val useRasp = !detailsOnly && alternative != null && !choosing && !imported && (weeks.length() == 0 || (preferRasp ?: fallback))
+        val emptyWeeks = remember { JSONArray() }
+        val displayed = when {
+            useRasp -> requireNotNull(alternative).weeks
+            detailsOnly && !imported && updated == null -> emptyWeeks
+            else -> weeks
+        }
         val displayedStamp = if (useRasp) alternative?.saved else updated
         fun openPicker() {
             pickerHasParent = displayed.length() > 0
@@ -586,7 +601,7 @@ class MainActivity : ComponentActivity() {
         val releases = remember { SnackbarHostState() }
         var releasePanel by rememberSaveable { mutableStateOf(false) }
         ReleaseCheck(online, releases) { releasePanel = true }
-        if (releasePanel) GitHubSheet(online, autoCheck = true) { releasePanel = false }
+
         val feedback = remember(cache,reload) { SnackbarHostState() }
         fun refreshFromGesture() {
             if (loading) return
@@ -647,9 +662,9 @@ class MainActivity : ComponentActivity() {
                 }
             ) {
                 when (panel) {
-                    "source" -> SourceSettings(preferRasp,useRasp,{ preferRasp = it }) { panel = "" }
+                    "source" -> SourceSettings(preferRasp,detailsOnly,bothAvailable,::setSource) { panel = "" }
                     "diagnostics" -> Diagnostics { panel = "" }
-                    "github" -> GitHubSheet(online) { panel = "" }
+
                     "theme" -> ThemeDialog(theme, onTheme, dynamic, onDynamic) { panel = "" }
                     "history" -> HistoryDialog(group) { panel = "" }
                     "archive" -> ArchiveSheet(prefs.getString("archive:$group",null)) { panel = "" }
@@ -740,7 +755,10 @@ class MainActivity : ComponentActivity() {
                         }
                     } else key(group) {
                         WeekView(displayed, today, displayedStamp, openDate, selection, pulled && loading, ::refreshFromGesture,
-                            group, dense, sharing, supplement = if (imported) null else alternative, secondary = useRasp, showTime = showTime) { sharing = false }
+                            group, dense, sharing, supplement = if (imported) null else alternative, secondary = useRasp, showTime = showTime,
+                            primary = if (bothAvailable && !detailsOnly && !loading && !failed && online &&
+                                comparableChecks(primaryChecked,alternative?.timestamp ?: 0L,System.currentTimeMillis())) weeks else null, detailsOnly = detailsOnly,
+                            enableDetails = { setSource(null,true) }) { sharing = false }
                     }
                 }
             }
@@ -749,7 +767,8 @@ class MainActivity : ComponentActivity() {
                 androidx.activity.compose.BackHandler(panel.isEmpty() && !alertDialog && !testing) { settingsOpen = false }
                 SettingsScreen(theme,dynamic,dense,showTime,homeGroup,alertGroup.takeIf { groups.has(it) },
                     alertStatus,group.takeUnless { choosing },
-                    if (choosing || alternative == null || imported || weeks.length() == 0) null
+                    if (detailsOnly) "kbp.by · Второй сайт только для дополнений"
+                    else if (!bothAvailable) "Автоматически"
                     else (if (preferRasp == null) "Автоматически · " else "") + if (useRasp) "rasp.kbp.by" else "kbp.by",
                     compact = { dense = it; prefs.edit().putBoolean("dense",it).apply() },
                     open = { item ->
@@ -763,8 +782,15 @@ class MainActivity : ComponentActivity() {
                         }
                     },close = { settingsOpen = false })
             }
-            if (choosing && !settingsOpen) SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
-            SnackbarHost(releases, Modifier.align(Alignment.TopCenter))
+            if (releasePanel || panel == "github") {
+                UpdatesScreen(online) {
+                    releasePanel = false
+                    if (panel == "github") panel = ""
+                }
+            } else {
+                if (choosing && !settingsOpen) SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter))
+                SnackbarHost(releases, Modifier.align(Alignment.TopCenter))
+            }
         }
     }
 }
@@ -789,7 +815,9 @@ private fun rememberSelection(group: String, today: LocalDate): WeekSelection {
 private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: String?, openDate: LocalDate?,
                                  selection: WeekSelection, refreshing: Boolean, refresh: () -> Unit, group: String,
                                  dense: Boolean, sharing: Boolean, preview: Boolean = false,
-                                 supplement: RaspData? = null, secondary: Boolean = false, showTime: Boolean = true, shared: () -> Unit) {
+                                 supplement: RaspData? = null, secondary: Boolean = false, showTime: Boolean = true,
+                                 primary:JSONArray? = null, detailsOnly:Boolean = false,
+                                 enableDetails:()->Unit = {}, shared: () -> Unit) {
     if (weeks.length() == 0) return
     val target = studyDate(today)
     val starts = remember(weeks, updated) {
@@ -801,6 +829,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
     val preferred = preferredWeek(starts,target)
     val settings = androidx.compose.ui.platform.LocalContext.current.schedulePrefs
     val page = remember(weeks) { SchedulePages(weeks) }
+    val subjects = remember(supplement,detailsOnly) { if (detailsOnly) supplement?.subjectNames() else null }
     val followDay = settings.getBoolean("nextDay",false)
     val autoMinute = minuteNow(followDay && !preview && openDate == null)
     val autoDate = remember(page, supplement, today, preferred, openDate, autoMinute) {
@@ -901,10 +930,24 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                 val stats = remember(page,current,supplement) { weekStats(page,current,start,supplement) }
                 BellsSheet(date,bells,line,stats,showTime) { sheet = false }
             }
-            val mismatch = remember(page,date,supplement,secondary,showChanges) {
-                if (secondary || date == null || supplement == null || !showChanges) emptyList()
-                else differencesForDay(rows,supplement,date)
+            val primaryRows = remember(primary,start,index,secondary,rows,showChanges,supplement) {
+                if (primary == null || !showChanges || start == null) null
+                else (0 until primary.length()).firstOrNull {
+                    weekStart(primary.getJSONObject(it).optString("title"),today) == start
+                }?.let { w ->
+                    val day = primary.getJSONObject(w).getJSONArray("days").getJSONObject(index)
+                    val other = supplement?.day(start.plusDays(index.toLong()))
+                    if (!day.optBoolean("published") || other?.optBoolean("published") != true) null
+                    else if (secondary) SchedulePages(primary).rows(w,index,true) else rows
+                }
             }
+            val mismatch = remember(primaryRows,date,supplement) {
+                if (primaryRows == null || date == null || supplement == null) emptyList()
+                else differencesForDay(primaryRows,supplement,date)
+            }
+            var compare by remember(date,current) { mutableStateOf(false) }
+            if (compare && mismatch.isNotEmpty() && pager.settledPage == current)
+                DifferenceSheet(date!!,mismatch,primaryRows!!,supplement!!,secondary,enableDetails) { compare = false }
             val pending = remember(unseen, start, index) {
                 val prefix = "${start?.plusDays(index.toLong())}/"
                 unseen.filter { it.startsWith(prefix) }.map { it.substringAfter('/') }.toSet()
@@ -1011,6 +1054,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
             val dayHeader: @Composable () -> Unit = {
 
                 val status = when {
+                    !changedDays[index] && !days.getJSONObject(index).optBoolean("published",true) -> "Базовое расписание"
                     !changedDays[index] -> " · Замен нет"
                     !showChanges -> " · Без замен"
                     else -> ""
@@ -1040,6 +1084,16 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                 }
             }
             if (!compact) dayHeader()
+            if (mismatch.isNotEmpty()) {
+                Surface(onClick = { compare = true },shape = MaterialTheme.shapes.large,
+                    color = colors.tertiaryContainer, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    Row(Modifier.padding(horizontal = 14.dp).heightIn(min = 48.dp),verticalAlignment = Alignment.CenterVertically) {
+                        Text("Расхождения · № " + mismatch.joinToString(),Modifier.weight(1f),style = type.labelLarge)
+                        Text("Сравнить",style = type.labelLarge)
+                        Glyph("",1,18)
+                    }
+                }
+            }
             // A day has only a handful of pairs. Reuse row slots across dates.
             val listState = key(current, index) { rememberScrollState() }
             var top by remember(current,index) { mutableFloatStateOf(Float.NaN) }
@@ -1059,8 +1113,6 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                         calendar()
                         dayHeader()
                     }
-                    if (mismatch.isNotEmpty()) Text("Источники расходятся · № " + mismatch.joinToString() + ". Показан kbp.by.",
-                        style = type.bodySmall,color = colors.tertiary)
                     if (preferred < 0) {
                         Text("Нет данных на ${target.format(DateTimeFormatter.ofPattern("dd.MM"))}. Открыта сохранённая неделя.",
                             style = type.bodySmall, color = colors.onSurfaceVariant)
@@ -1075,7 +1127,10 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                         AnimatedPairs(rows) { i, row ->
                             val (subject, details, room, added, before) = row.entry
                             val number = row.number.toString()
-                            val full = remember(supplement,start,index,row,showChanges) { supplement?.info(start,index,showChanges,row) }
+                            val full = remember(supplement,start,index,row,showChanges,detailsOnly) {
+                                if (detailsOnly) subjects?.resolveSubject(subject)
+                                else supplement?.info(start,index,showChanges,row)
+                            }
                             val slot = line.schedule.find { it.number == row.number }
                             val active = slot != null && slot == line.active && !subject.cancelled()
                             val upcoming = line.inBreak && slot != null && slot == line.next
@@ -1225,7 +1280,7 @@ internal class SchedulePages(private val weeks: JSONArray) {
 
 private fun pairEntry(lesson: JSONObject, number: String, base: JSONArray?): PairEntry {
     val added = lesson.optBoolean("added")
-    val details = lesson.optString("details").pairWording()
+    val details = lesson.optString("details").spaceInitials().pairWording()
     val room = lesson.optString("room").ifBlank {
         details.substringAfterLast(" · ", "").takeIf {
             it.matches(roomNumber)
@@ -1235,7 +1290,7 @@ private fun pairEntry(lesson: JSONObject, number: String, base: JSONArray?): Pai
     val before = (0 until (replaced?.length() ?: 0)).map { replaced!!.getJSONObject(it) }
         .filter { it.optString("number") == number }
         .joinToString("\n") {
-            val previousDetails = it.optString("details").pairWording().replace(
+            val previousDetails = it.optString("details").spaceInitials().pairWording().replace(
                 trailingRoom, " · ауд. $1")
             listOf(it.optString("subject").pairWording(),previousDetails)
                 .filter(String::isNotBlank).joinToString("\n")

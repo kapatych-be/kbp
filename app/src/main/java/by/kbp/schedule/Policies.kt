@@ -36,3 +36,7 @@ internal fun refreshMinutes(now:LocalDateTime, limited:Boolean, bells:List<Bell>
         else -> normal
     }
 }
+
+internal fun comparableChecks(primary:Long, secondary:Long, now:Long):Boolean =
+    primary > 0 && secondary > 0 && now-primary in 0L..900_000L &&
+        now-secondary in 0L..900_000L && kotlin.math.abs(primary-secondary) <= 120_000L
