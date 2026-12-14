@@ -27,16 +27,19 @@
 </p>
 
 <details>
-<summary>Выбор палитры и подсказки при первом запуске</summary>
+<summary>Первый запуск и выбор группы в версии 1.0.3</summary>
+
 <p align="center">
-  <img src="docs/palette.png" width="32%" alt="Стандартные цвета КБП">
-  <img src="docs/dynamic.png" width="32%" alt="Динамические цвета Android">
+  <img src="docs/palette.png" width="23%" alt="Шаг 1. Стандартная палитра КБП">
+  <img src="docs/dynamic.png" width="23%" alt="Шаг 1. Динамические цвета Android">
+  <img src="docs/welcome.png" width="23%" alt="Шаг 2. Как закрепить свою группу">
+  <img src="docs/gestures.png" width="23%" alt="Шаг 3. Переключение дней и недель">
 </p>
 <p align="center">
-  <img src="docs/welcome.png" width="23%" alt="Закрепление группы">
-  <img src="docs/gestures.png" width="23%" alt="Смена недели жестом">
-  <img src="docs/changes.png" width="23%" alt="Раскрытие замены">
-  <img src="docs/updates.png" width="23%" alt="Пример уведомления">
+  <img src="docs/changes.png" width="23%" alt="Шаг 4. Сравнение замены с исходной парой">
+  <img src="docs/sources.png" width="23%" alt="Шаг 5. Какие данные приходят с каждого из двух сайтов">
+  <img src="docs/updates.png" width="23%" alt="Шаг 6. Пример уведомления о смене аудитории">
+  <img src="docs/groups.png" width="23%" alt="Поиск и выбор группы по курсам">
 </p>
 </details>
 
