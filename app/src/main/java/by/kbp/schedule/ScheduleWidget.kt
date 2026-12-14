@@ -25,6 +25,7 @@ private fun dayKey(id: Int) = "widgetDay:$id"
 
 class ScheduleWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        context.scheduleClock(ids.isNotEmpty())
         ids.forEach { manager.updateAppWidget(it, context.widgetViews(manager.getAppWidgetOptions(it), id = it)) }
     }
 
@@ -47,6 +48,7 @@ class ScheduleWidget : AppWidgetProvider() {
                 context.schedulePrefs.edit().putString(dayKey(id),intent.getStringExtra("selection")).apply()
                 onUpdate(context,manager,intArrayOf(id))
             }
+            CLOCK, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
             Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> context.refreshWidgets()
             else -> super.onReceive(context,intent)
         }
@@ -56,17 +58,21 @@ class ScheduleWidget : AppWidgetProvider() {
 internal fun Context.refreshWidgets() {
     val manager = AppWidgetManager.getInstance(this)
     val ids = manager.getAppWidgetIds(ComponentName(this, ScheduleWidget::class.java))
-    if (ids.isNotEmpty()) ScheduleWidget().onUpdate(this,manager,ids)
+    ScheduleWidget().onUpdate(this,manager,ids)
 }
 
 internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDateTime.now(zone), id: Int = 0): RemoteViews {
     val prefs = schedulePrefs
     val home = prefs.getString("selected",null).orEmpty()
-    val today = widgetDate(now, prefs.getInt("widgetHour", -1))
+    val today = widgetDate(now, prefs.getInt("widgetHour", 18))
     val compact = prefs.getBoolean("widgetCompact", false)
     val teachers = prefs.getBoolean("widgetTeacher", false)
-    val scope = "$home/${now.toLocalDate()}/" + if (prefs.getInt("widgetHour", -1) >= 0) "$today/" else ""
-    val selected = prefs.getString(dayKey(id),null)?.takeIf { it.startsWith(scope) }
+    val dayScope = "$home/${now.toLocalDate()}/"
+    val hour = prefs.getInt("widgetHour",18)
+    val scope = dayScope + if (hour >= 0) "$today/" else ""
+    val selected = prefs.getString(dayKey(id),null)?.takeIf {
+        it.startsWith(scope) || (now.hour < hour && it.startsWith(dayScope) && it.count { c -> c == '/' } == 2)
+    }
         ?.substringAfterLast('/')?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
     var target = today
     val dark = when (prefs.getString("theme","system")) {
@@ -99,11 +105,13 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
             val json = prefs.getString(prefix + url, null) ?: return@firstNotNullOfOrNull null
             ScheduleSnapshot.read(json)?.let { saved to it }
         }
-        val archive = snapshot == null && home == "Л-591" && url?.endsWith("id=28") == true
-        val data = snapshot?.second ?: if (archive)
+        val backup = savedRasp(home)
+        val reserve = if (snapshot == null) backup else null
+        val archive = reserve == null && snapshot == null && home == "Л-591" && url?.endsWith("id=28") == true
+        val data = snapshot?.second ?: reserve?.weeks ?: if (archive)
             JSONArray(assets.open("sample28.json").bufferedReader().use { it.readText() }) else null
         if (data != null) {
-            val saved = snapshot?.first.orEmpty()
+            val saved = snapshot?.first ?: reserve?.saved.orEmpty()
             val anchor = if (archive) LocalDate.of(2026,12,14) else runCatching {
                 LocalDateTime.parse(saved.takeLast(16),stamp).toLocalDate()
             }.getOrDefault(today)
@@ -131,12 +139,32 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
             move(R.id.widget_next,dates.keys.firstOrNull { it > target })
             stale = archive || freshness(saved, now, true).stale || day == null
             status = when {
+                reserve != null -> "rasp.kbp.by · $saved"
                 archive -> "Архив за декабрь 2026"
                 saved.startsWith("из файла") -> "Из файла · " + saved.takeLast(16)
                 stale -> "Устарело · ${saved.take(10)}"
                 else -> "Проверено · ${saved.take(5)} в ${saved.takeLast(5)}"
             }
-            val lessons = day?.getJSONArray("lessons")
+            val raw = day?.getJSONArray("lessons")
+            val entries = raw?.entries().orEmpty()
+            val bells = if (prefs.getBoolean("showTime",true) && !archive && !saved.startsWith("из файла"))
+                backup?.day(target)?.optJSONObject("times").bells() else emptyList()
+            val line = Timeline(entries.map { it.getInt("number") }, bells,
+                if (target == now.toLocalDate()) now.toLocalTime().toSecondOfDay()/60 else null)
+            val focus = line.active ?: line.next?.takeIf { line.inBreak }
+            val lessons = if (focus == null) raw else JSONArray(entries.filter { it.optInt("number") >= focus.number })
+            if (focus != null) {
+                val deadline = if (line.active == null) focus.start else focus.end
+                val remaining = target.atStartOfDay().plusMinutes(deadline.toLong())
+                view.setViewVisibility(R.id.widget_countdown,View.VISIBLE)
+                view.setTextColor(R.id.widget_countdown,colors.primary.toArgb())
+                view.setChronometerCountDown(R.id.widget_countdown,true)
+                val room = line.next?.let { entries.rooms(it.number) }.orEmpty()
+                val label = if (line.active == null) "До пары" else "До конца"
+                val suffix = if (room.isBlank()) "" else " · далее $room"
+                view.setChronometer(R.id.widget_countdown,android.os.SystemClock.elapsedRealtime() +
+                    java.time.Duration.between(now,remaining).toMillis(), "$label %s$suffix", true)
+            } else view.setViewVisibility(R.id.widget_countdown,View.GONE)
             body = when {
                 lessons == null -> "На эту дату расписание не сохранено"
                 lessons.length() == 0 -> "В этот день пар нет"
@@ -146,7 +174,7 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                     val maximum = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,minimum)
                     val height = if (portrait) maximum else minimum
                     val scale = resources.configuration.fontScale.coerceAtLeast(1f)
-                    val available = height - 58 - 35 * scale
+                    val available = height - 58 - 35 * scale - (if (focus != null) 20 * scale else 0f)
                     val rowHeight = maxOf(if (compact) 26f else 32f,
                         ((if (compact) 17 else 20) + (if (teachers) 16 else 0)) * scale + (if (compact) 0 else 6))
                     val count = (available / rowHeight).toInt().coerceIn(1,14)
@@ -154,7 +182,7 @@ internal fun Context.widgetViews(options: Bundle, now: LocalDateTime = LocalDate
                     for (i in 0 until visible) {
                         val entry = lessons.getJSONObject(i)
                         val room = entry.optString("room").ifBlank { entry.optString("details").substringAfterLast(" · ","") }
-                        val mark = if (entry.optBoolean("added")) "↻ " else ""
+                        val mark = if (focus?.number == entry.optInt("number")) "› " else if (entry.optBoolean("added")) "↻ " else ""
                         val row = RemoteViews(packageName, R.layout.widget_pair)
                         row.setTextViewText(R.id.pair_number,entry.getString("number"))
                         row.setTextViewText(R.id.pair_subject,mark + entry.getString("subject").pairWording())

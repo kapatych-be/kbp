@@ -37,6 +37,32 @@ class ExtrasDeviceTest {
         assertEquals(json, ScheduleSnapshot.read(json).toString())
     }
 
+    @Test fun dayClockAndDetails() {
+        val weeks = sample
+        val day = weeks.getJSONObject(0).put("monday","2026-12-14").getJSONArray("days").getJSONObject(0)
+        val times = JSONObject()
+        repeat(7) { i -> times.put((i+1).toString(),"%02d:00–%02d:45".format(java.util.Locale.US,i+8,i+8)) }
+        day.put("times",times)
+        val row = SchedulePages(weeks).rows(0,0,true).first()
+        val entry = day.getJSONArray("lessons").getJSONObject(0)
+        entry.put("subject","Основы торговой деятельности").put("room","301").put("fullTeacher","Зеневич Мария Викторовна")
+        val data = RaspData(weeks,"",0)
+        val now = LocalDateTime.of(2026,12,14,10,9)
+        assertEquals("Основы торговой деятельности",data.info(now.toLocalDate(),0,true,row)?.name)
+        entry.put("room","303")
+        assertNull(data.info(now.toLocalDate(),0,true,row))
+        prefs.edit().putString("selected","Л-591").putString("rasp:Л-591",
+            JSONObject().put("weeks",weeks).put("saved","14.12.2026 10:00").put("timestamp",1).toString()).apply()
+        inst.runOnMainSync {
+            fun render() = context.widgetViews(Bundle(),now).apply(context,FrameLayout(context))
+            val view = render()
+            assertEquals(android.view.View.VISIBLE,view.findViewById<TextView>(R.id.widget_countdown).visibility)
+            assertEquals("3",view.findViewById<TextView>(R.id.pair_number).text.toString())
+            prefs.edit().putBoolean("showTime",false).apply()
+            assertEquals(android.view.View.GONE,render().findViewById<TextView>(R.id.widget_countdown).visibility)
+        }
+    }
+
     @Test fun snapshotReadCost() {
         val json = sample.toString()
         val cached = requireNotNull(ScheduleSnapshot.read(json))

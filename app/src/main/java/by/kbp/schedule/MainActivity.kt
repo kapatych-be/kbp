@@ -1,6 +1,7 @@
 package by.kbp.schedule
 
 import android.net.Uri
+import androidx.compose.ui.draw.alpha
 import android.net.ConnectivityManager
 import android.net.Network
 import androidx.compose.foundation.pager.*
@@ -542,10 +543,34 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        val directory = rememberRaspDirectory(online, today)
+        val alternative = rememberRasp(group, directory[group]?.id, today, online && !choosing && !imported, reload)
+        var preferRasp by rememberSaveable(group) { mutableStateOf<Boolean?>(null) }
+        var recovering by remember(cache) { mutableStateOf(false) }
+        var retries by remember(cache) { mutableIntStateOf(0) }
+        LaunchedEffect(cache, failed, online, loading, imported) {
+            if (!choosing && !imported && !loading) {
+                recovering = failed
+                if (!failed) retries = 0
+                else if (online && retries < 3) {
+                    delay(listOf(60_000L, 180_000L, 600_000L)[retries])
+                    if (lifecycle.currentState == Lifecycle.State.RESUMED) {
+                        retries++
+                        manualRefresh = true
+                        reload++
+                    }
+                }
+            }
+        }
+        val fallback = !imported && (weeks.length() == 0 || updated == null ||
+            ((failed || recovering) && (alternative?.timestamp ?: 0) > prefs.getLong("lastOnline:$url",0)))
+        val useRasp = alternative != null && !choosing && !imported && (weeks.length() == 0 || (preferRasp ?: fallback))
+        val displayed = if (useRasp) requireNotNull(alternative).weeks else weeks
+        val displayedStamp = if (useRasp) alternative?.saved else updated
         fun openPicker() {
-            pickerHasParent = weeks.length() > 0
-            previousWeeks = weeks.takeIf { it.length() > 0 }
-            previousStamp = updated
+            pickerHasParent = displayed.length() > 0
+            previousWeeks = displayed.takeIf { it.length() > 0 }
+            previousStamp = displayedStamp
             choosing = true
         }
         if (directoryNotice.isNotEmpty()) {
@@ -575,6 +600,7 @@ class MainActivity : ComponentActivity() {
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).windowInsetsPadding(WindowInsets.safeDrawing),contentAlignment = Alignment.TopCenter) {
             var panel by rememberSaveable(cache) { mutableStateOf("") }
+            var showTime by remember { mutableStateOf(prefs.getBoolean("showTime",true)) }
             var dense by remember { mutableStateOf(prefs.getBoolean("dense", false)) }
             var sharing by remember(cache) { mutableStateOf(false) }
             var menu by remember(cache) { mutableStateOf(false) }
@@ -592,7 +618,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             BackPreview(choosing,
-                enabled = (canReturn || !choosing && (returnToPicker || weeks.length() == 0)) &&
+                enabled = (canReturn || !choosing && (returnToPicker || displayed.length() == 0)) &&
                     !alertDialog && !testing && !menu && panel.isEmpty() && directoryNotice.isEmpty(),
                 back = goBack,
                 previous = {
@@ -605,7 +631,7 @@ class MainActivity : ComponentActivity() {
                             WeekView(saved, today, previousStamp, openDate, selection, false, {}, group, dense, false, preview = true) {}
                         }
                     } else {
-                        GroupPicker(groups, homeGroup, query, {}, {}, pickerGrid, pickerLetter, {})
+                        GroupPicker(groups, homeGroup, query, {}, {}, pickerGrid, pickerLetter, {}, directory, today)
                     }
                 }
             ) {
@@ -614,6 +640,11 @@ class MainActivity : ComponentActivity() {
                     "github" -> GitHubSheet(online) { panel = "" }
                     "theme" -> ThemeDialog(theme, onTheme, dynamic, onDynamic) { panel = "" }
                     "history" -> HistoryDialog(group) { panel = "" }
+                    "time" -> TimeSettings(homeGroup,showTime,{
+                        showTime = it
+                        prefs.edit().putBoolean("showTime",it).apply()
+                        refreshWidgets()
+                    }) { panel = "" }
                     "widget" -> WidgetDialog(homeGroup) { panel = "" }
                 }
                 val openFile = { picker.launch(arrayOf("text/html","application/xhtml+xml")) }
@@ -638,7 +669,9 @@ class MainActivity : ComponentActivity() {
                                 Spacer(Modifier.width(6.dp))
                                 Glyph("Сменить группу", 0)
                             }
-                            Freshness(updated, weeks.length() > 0)
+                            if (useRasp) Text("rasp.kbp.by · " + displayedStamp.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            else Freshness(updated, weeks.length() > 0)
                         }
                     }
                     if (!choosing) {
@@ -656,7 +689,11 @@ class MainActivity : ComponentActivity() {
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text(if (loading) "Загрузка…" else "Обновить") },
                                 enabled = !loading, onClick = { menu = false; manualRefresh = true; file = null; reload++ })
-                            if (!choosing && weeks.length() > 0) {
+                            if (!choosing && alternative != null && !imported && weeks.length() > 0) {
+                                DropdownMenuItem(text = { Text(if (useRasp) "Вернуться к kbp.by" else "Расписание rasp.kbp.by") },
+                                    onClick = { preferRasp = !useRasp; menu = false })
+                            }
+                            if (!choosing && displayed.length() > 0) {
                                 DropdownMenuItem(text = { Text("Поделиться картинкой") }, enabled = !sharing,
                                     onClick = { menu = false; sharing = true })
                                 DropdownMenuItem(text = { Text("Компактный вид") }, trailingIcon = {
@@ -669,6 +706,7 @@ class MainActivity : ComponentActivity() {
                             }
                             if (!choosing) DropdownMenuItem(text = { Text("История изменений") },
                                 onClick = { menu = false; panel = "history" })
+                            DropdownMenuItem(text = { Text("Время пар") }, onClick = { menu = false; panel = "time" })
                             DropdownMenuItem(text = { Text("Виджет") }, onClick = { menu = false; panel = "widget" })
                             DropdownMenuItem(text = { Text("Тема") }, onClick = { menu = false; panel = "theme" })
                             if (!choosing) DropdownMenuItem(text = { Text("Импорт из файла") },
@@ -686,21 +724,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(8.dp)) {
-                    if (loading && !pulled && (choosing || weeks.length() > 0)) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
+                    if (loading && !pulled && (choosing || displayed.length() > 0)) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp))
                 }
-                if (failed && !choosing && weeks.length() > 0) {
-                    Text(error, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
+                if (failed && !choosing && displayed.length() > 0) {
+                    Text(if (useRasp) "Основной источник недоступен. Показано резервное расписание." else error, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error)
                 }
                 if (choosing) {
                     PullToRefreshBox(pulled && loading, ::refreshFromGesture, Modifier.fillMaxSize()) {
                         Column(Modifier.fillMaxSize()) {
                             GroupPicker(groups, homeGroup, query, { query = it }, ::selectGroup,
-                                pickerGrid, pickerLetter, { pickerLetter = it })
+                                pickerGrid, pickerLetter, { pickerLetter = it }, directory, today)
                         }
                     }
                 } else {
-                    if (weeks.length() == 0) {
+                    if (displayed.length() == 0) {
                         val cancel = { openPicker() }
                         if (loading) {
                             key(cache,reload) { ScheduleLoading(imported, cancel) }
@@ -708,8 +746,8 @@ class MainActivity : ComponentActivity() {
                             NoSchedule(!online, imported, error, { file = null; manualRefresh = true; reload++ }, openFile, openSite)
                         }
                     } else key(group) {
-                        WeekView(weeks, today, updated, openDate, selection, pulled && loading, ::refreshFromGesture,
-                            group, dense, sharing) { sharing = false }
+                        WeekView(displayed, today, displayedStamp, openDate, selection, pulled && loading, ::refreshFromGesture,
+                            group, dense, sharing, supplement = if (imported) null else alternative, secondary = useRasp, showTime = showTime) { sharing = false }
                     }
                 }
             }
@@ -738,7 +776,8 @@ private fun rememberSelection(group: String, today: LocalDate): WeekSelection {
 @Composable
 private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: String?, openDate: LocalDate?,
                                  selection: WeekSelection, refreshing: Boolean, refresh: () -> Unit, group: String,
-                                 dense: Boolean, sharing: Boolean, preview: Boolean = false, shared: () -> Unit) {
+                                 dense: Boolean, sharing: Boolean, preview: Boolean = false,
+                                 supplement: RaspData? = null, secondary: Boolean = false, showTime: Boolean = true, shared: () -> Unit) {
     if (weeks.length() == 0) return
     val target = studyDate(today)
     val starts = remember(weeks, updated) {
@@ -784,7 +823,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val prefs = context.schedulePrefs
-    val unseen = remember(weeks, group, selectedDay, pager.settledPage) {
+    val unseen = if (secondary || preview) emptySet() else remember(weeks, group, selectedDay, pager.settledPage) {
         prefs.getStringSet("unread:$group", emptySet()).orEmpty()
     }
     LaunchedEffect(sharing) {
@@ -797,7 +836,7 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
             val date = start?.plusDays(index.toLong())
             val dayLabel = date?.format(DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", java.util.Locale.forLanguageTag("ru")))
                 ?: "${weekdays[index]} · $title"
-            val source = updated?.let { "Сохранено $it" } ?: "Архив за декабрь 2026"
+            val source = if (secondary) "rasp.kbp.by · $updated" else updated?.let { "Сохранено $it" } ?: "Архив за декабрь 2026"
             val mode = if (showChanges) "С учётом замен" else "Без замен"
             try {
                 context.shareDay(group,dayLabel,"$mode · $source",rows)
@@ -819,6 +858,19 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
             val rows = page.rows(current, index, showChanges)
             val title = weeks.getJSONObject(current).optString("title").ifBlank { "Неделя ${current+1}" }
             val start = starts[current]
+            val times = remember(supplement, start, index) { supplement?.times(start, index) }
+            val date = start?.plusDays(index.toLong())
+            val bells = remember(times,showTime) { if (showTime) times.bells() else emptyList() }
+            val minute = minuteNow(date == today && bells.isNotEmpty() && !preview && (showChanges || !changedDays[index]))
+            val line = remember(rows,bells,minute) {
+                Timeline(rows.filterNot { it.entry.subject.cancelled() }.map { it.number },bells,minute)
+            }
+            LaunchedEffect(line.active?.number,line.next?.number,date) {
+                if (minute != null && date == today && context.schedulePrefs.getString("selected",null) == group)
+                    context.refreshWidgets()
+            }
+            var sheet by rememberSaveable(date?.toString()) { mutableStateOf(false) }
+            if (sheet && pager.settledPage == current) BellsSheet(date,bells,line) { sheet = false }
             val pending = remember(unseen, start, index) {
                 val prefix = "${start?.plusDays(index.toLong())}/"
                 unseen.filter { it.startsWith(prefix) }.map { it.substringAfter('/') }.toSet()
@@ -917,16 +969,18 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                     }
             }
             val dayHeader: @Composable () -> Unit = {
-                val count = rows.count { it.first }
+
                 val status = when {
                     !changedDays[index] -> " · Замен нет"
                     !showChanges -> " · Без замен"
                     else -> ""
                 }
                 val heading: @Composable () -> Unit = {
-                    Column {
+                    Column(Modifier.clickable(enabled = showTime, onClickLabel = "Все звонки") { sheet = true }) {
                         Text(weekdays[index], style = type.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(pairCount(count) + status, style = type.bodyMedium, color = colors.onSurfaceVariant)
+                        Text(line.summary(date == today) + if (showTime) "  ›" else "", style = type.bodyMedium,
+                            color = if (showTime) colors.primary else colors.onSurfaceVariant)
+                        if (status.isNotEmpty()) Text(status.removePrefix(" · "),style = type.labelMedium,color = colors.onSurfaceVariant)
                     }
                 }
                 val toggle: @Composable () -> Unit = {
@@ -968,15 +1022,37 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                         AnimatedPairs(rows) { i, row ->
                             val (subject, details, room, added, before) = row.entry
                             val number = row.number.toString()
+                            val full = remember(supplement,start,index,row,showChanges) { supplement?.info(start,index,showChanges,row) }
+                            val slot = line.schedule.find { it.number == row.number }
+                            val active = slot != null && slot == line.active && !subject.cancelled()
+                            val upcoming = line.inBreak && slot != null && slot == line.next
+                            val past = minute != null && slot != null && minute >= slot.end
                             val teacher = remember(details, room) {
                                 if (room.isEmpty()) details else details.split(" · ").filterNot { it == room }.joinToString(" · ")
                             }
-                            if (i > 0 && row.first) HorizontalDivider(Modifier.padding(start = 48.dp),color = colors.outlineVariant)
+                            if (i > 0 && row.first) {
+                                val gap = line.gap(row.number)
+                                if (gap > 0) Text((if (row.number - rows[i-1].number > 1) "Окно" else "Перемена") +
+                                    " · " + durationLabel(gap), Modifier.padding(start = 48.dp,top = 4.dp,bottom = 4.dp),
+                                    style = type.labelSmall, color = colors.onSurfaceVariant)
+                                else HorizontalDivider(Modifier.padding(start = 48.dp),color = colors.outlineVariant)
+                            }
                             var expanded by rememberSaveable(title,index,number,before) { mutableStateOf(false) }
-                            val action = if (!added) Modifier else Modifier.clickable(
-                                onClickLabel = if (expanded) "Скрыть исходную пару" else "Показать исходную пару"
+                            val action = if (!added && full?.teacher.isNullOrBlank()) Modifier else Modifier.clickable(
+                                onClickLabel = if (expanded) "Скрыть подробности" else "Показать подробности"
                             ) { expanded = !expanded }.semantics { stateDescription = if (expanded) "Раскрыто" else "Свёрнуто" }
-                            Column(Modifier.fillMaxWidth().then(action).heightIn(min = if (dense && !added) 38.dp else 48.dp).padding(vertical = rowPadding)) {
+                            val emphasis = when {
+                                active -> Modifier.background(colors.primaryContainer, MaterialTheme.shapes.large).padding(10.dp)
+                                past -> Modifier.alpha(0.68f)
+                                else -> Modifier
+                            }
+                            Column(Modifier.fillMaxWidth().then(action).then(emphasis).heightIn(min = if (dense && !added) 38.dp else 48.dp).padding(vertical = rowPadding)) {
+                                if (row.first && active) {
+                                    Text("Сейчас · до конца " + durationLabel(slot!!.end-minute!!), style = type.labelLarge, color = colors.onPrimaryContainer)
+                                    LinearProgressIndicator(progress = { slot.progress(minute) },modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                                } else if (row.first && upcoming) {
+                                    Text("Через " + durationLabel(slot!!.start-minute!!),style = type.labelLarge,color = colors.primary)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (!row.first) Spacer(Modifier.width((if (dense) 28.dp else 36.dp) * scale))
                                     else Surface(shape = CircleShape,
@@ -987,6 +1063,9 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
+                                        val interval = slot?.text.orEmpty()
+                                        if (row.first && interval.isNotBlank()) Text(interval,
+                                            style = type.labelMedium, color = colors.primary)
                                         if (showChanges && number in pending && row.first)
                                             Text("Новое", color = colors.primary, style = type.labelLarge)
                                         if (added) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -995,15 +1074,15 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                                 Glyph("", if (expanded) 5 else 0, 16)
                                             }
                                         }
-                                        Text(subject, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.SemiBold)
-                                        if (teacher.isNotBlank()) Text(teacher, style = if (dense) type.bodySmall else type.bodyMedium, color = colors.onSurfaceVariant)
+                                        Text(full?.name ?: subject, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.SemiBold)
+                                        if (teacher.isNotBlank()) Text(if (expanded && !full?.teacher.isNullOrBlank()) full!!.teacher else teacher, style = if (dense) type.bodySmall else type.bodyMedium, color = colors.onSurfaceVariant)
                                         if (scale > 1.3f && room.isNotBlank()) Text("Ауд. $room", color = colors.onSurfaceVariant)
                                     }
                                     if (room.isNotBlank() && scale <= 1.3f) {
                                         Column(Modifier.padding(start = 8.dp).widthIn(max = 86.dp),
                                             horizontalAlignment = Alignment.End) {
                                             if (!dense) Text("ауд.", style = type.labelSmall, color = colors.onSurfaceVariant)
-                                            Text(room, style = if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.Bold)
+                                            Text(room, color = if (upcoming) colors.primary else colors.onSurface, style = if (upcoming) type.headlineSmall else if (dense) type.titleSmall else type.titleMedium, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }

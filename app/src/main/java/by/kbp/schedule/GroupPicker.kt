@@ -42,7 +42,8 @@ private fun normalize(text: String) = text.filter(Char::isLetterOrDigit).upperca
 @Composable
 internal fun GroupPicker(groups: JSONObject, selected: String, query: String,
                          onQuery: (String) -> Unit, onSelect: (String) -> Unit,
-                         grid: LazyGridState, letter: String, onLetter: (String) -> Unit) {
+                         grid: LazyGridState, letter: String, onLetter: (String) -> Unit,
+                         courses: Map<String, RaspGroup>, today: java.time.LocalDate) {
     val colors = MaterialTheme.colorScheme
     val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     val prefs = androidx.compose.ui.platform.LocalContext.current.schedulePrefs
@@ -54,6 +55,10 @@ internal fun GroupPicker(groups: JSONObject, selected: String, query: String,
     val matches = remember(names,query,letter) {
         val token = normalize(query)
         names.filter { it.startsWith(letter) && normalize(it).contains(token) }
+    }
+    val sections = remember(matches, courses, today) {
+        matches.groupBy { courses[it]?.course ?: estimatedCourse(it, today) ?: 0 }
+            .toSortedMap(compareBy { if (it == 0) Int.MAX_VALUE else it })
     }
     OutlinedTextField(query, { grid.requestScrollToItem(0); onLetter(""); onQuery(it) },
         Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -101,15 +106,26 @@ internal fun GroupPicker(groups: JSONObject, selected: String, query: String,
         if (matches.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Text("Такой группы нет. Попробуйте ввести только цифры.",Modifier.padding(vertical = 12.dp))
         }
-        items(matches,key = { it }) { name ->
-            val touch = remember { MutableInteractionSource() }
-            Surface(selected = name == selected, interactionSource = touch, onClick = { onSelect(name) },
-                modifier = Modifier.animateItem(fadeInSpec = ScheduleMotion.effects(), placementSpec = null, fadeOutSpec = null)
-                    .pressFeedback(touch),
-                shape = MaterialTheme.shapes.large,
-                color = if (name == selected) colors.primary else colors.surfaceContainer) {
-                Box(Modifier.heightIn(min = 54.dp),contentAlignment = Alignment.Center) {
-                    Text(name,style = MaterialTheme.typography.titleMedium,fontWeight = FontWeight.Medium)
+        for ((course, section) in sections) {
+            item(key = "course:$course", span = { GridItemSpan(maxLineSpan) }) {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(if (course == 0) "Другие группы" else "$course курс",
+                        style = MaterialTheme.typography.titleMedium, color = colors.primary,
+                        fontWeight = FontWeight.SemiBold)
+                    HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
+                }
+            }
+            items(section,key = { it }) { name ->
+                val touch = remember { MutableInteractionSource() }
+                Surface(selected = name == selected, interactionSource = touch, onClick = { onSelect(name) },
+                    modifier = Modifier.animateItem(fadeInSpec = ScheduleMotion.effects(), placementSpec = null, fadeOutSpec = null)
+                        .pressFeedback(touch),
+                    shape = MaterialTheme.shapes.large,
+                    color = if (name == selected) colors.primary else colors.surfaceContainer) {
+                    Box(Modifier.heightIn(min = 54.dp),contentAlignment = Alignment.Center) {
+                        Text(name,style = MaterialTheme.typography.titleMedium,fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }

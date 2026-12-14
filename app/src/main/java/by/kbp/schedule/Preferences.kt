@@ -80,7 +80,7 @@ internal fun WidgetOptions(changed: () -> Unit) {
         Text("Прозрачность фона · ${100 - opacity.roundToInt()}%")
         Slider(opacity, { opacity = it }, valueRange = 35f..100f, steps = 12,
             onValueChangeFinished = { save("widgetOpacity", opacity.roundToInt()) })
-        var hour by remember { mutableIntStateOf(prefs.getInt("widgetHour", -1)) }
+        var hour by remember { mutableIntStateOf(prefs.getInt("widgetHour", 18)) }
         Setting("Вечером показывать следующий учебный день", hour >= 0) {
             hour = if (it) 18 else -1
             save("widgetHour", hour)
@@ -121,10 +121,10 @@ internal fun Diagnostics(close: () -> Unit) {
 @Composable
 internal fun WhatsNew(close: () -> Unit) {
     SettingsSheet("Что нового в ${BuildConfig.VERSION_NAME}", close) {
-        Text("Листайте недели свайпом. В списке групп появился быстрый доступ к недавним расписаниям.")
-        Text("Новые изменения отмечены в расписании. Фильтры уведомлений доступны по колокольчику.")
-        Text("Виджет умеет показывать преподавателей и переключаться на следующий учебный день вечером.")
-        Text("В разделе «GitHub и обновления» можно скачать обновление или отложить его.")
+        Text("Группы теперь собраны по курсам. Поиск по номеру и фильтр по букве остались на месте.")
+        Text("Текущая пара выделена в списке. Нажмите на сводку дня, чтобы увидеть все звонки и длительность перерывов. Нажмите на пару для просмотра ФИО, если они доступны.")
+        Text("В меню ⋮ → Время пар можно скрыть время или включить тихий таймер для закреплённой группы.")
+        Text("Если основной сайт недоступен, приложение может показать резервное расписание. Когда загружены оба варианта, переключайтесь между ними в меню ⋮.")
         Button(close, Modifier.fillMaxWidth()) { Text("Понятно") }
     }
 }
