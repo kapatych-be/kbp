@@ -33,6 +33,18 @@ class TimelineTest {
         assertEquals("Сегодня 2 пары · 08:00–09:40",line.summary(true))
         assertEquals("1 ч 40 мин", durationLabel(line.total))
     }
+    @Test fun pauseLabels() {
+        assertEquals("10 мин",Timeline(slots,bells,null).pauseBefore(2)?.label)
+        assertEquals("Перемена · осталось 3 мин",Timeline(slots,bells,532).pauseBefore(2)?.label)
+        assertEquals("10 мин",Timeline(slots,bells,535).pauseBefore(2)?.label)
+        assertNull(Timeline(slots,bells.take(1),530).pauseBefore(2))
+        val late = bells + bell(3,"10:00–10:45")!!
+        val day = listOf(1,1,3)
+        assertEquals("Окно · 1 ч 15 мин",Timeline(day,late,null).pauseBefore(3)?.label)
+        assertEquals("Окно · осталось 5 мин",Timeline(day,late,595).pauseBefore(3)?.label)
+        assertNull(Timeline(day,late,600).pauseBefore(1))
+        assertEquals(3,Timeline(day,late,600).active?.number)
+    }
     @Test fun missingBells() {
         assertNull(bell(1,"08:45–08:00"))
         assertNull(bell(1,"25:00–25:45"))

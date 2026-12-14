@@ -1154,14 +1154,10 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                 if (room.isEmpty()) details else details.split(" · ").filterNot { it == room }.joinToString(" · ")
                             }
                             if (i > 0 && row.first) {
-                                val gap = line.gap(row.number)
-                                if (gap > 0) Text((if (row.number - (rows.getOrNull(i-1)?.number ?: row.number) > 1) "Окно" else "Перемена") +
-                                    " · " + durationLabel(gap), Modifier.padding(start = 48.dp,top = 4.dp,bottom = 4.dp),
-                                    style = type.labelSmall, color = colors.onSurfaceVariant)
-                                else HorizontalDivider(Modifier.padding(start = 48.dp),color = colors.outlineVariant)
+                                PauseDivider(line.pauseBefore(row.number),dense)
                             }
                             var expanded by remember(title,index,row) { mutableStateOf(false) }
-                            if (expanded) PairSheet(row,full,slot?.text) { expanded = false }
+                            if (expanded) PairSheet(row,full,slot?.text,date) { expanded = false }
                             val action = Modifier.clickable(onClickLabel = "Подробности пары") { expanded = true }
                                 .then(if (row.first && slot != null && slot == (line.active ?: line.next))
                                     Modifier.onGloballyPositioned { if (!scrolled) focusY = it.positionInRoot().y.toInt() } else Modifier)
@@ -1172,25 +1168,30 @@ private fun ColumnScope.WeekView(weeks: JSONArray, today: LocalDate, updated: St
                                 else -> Modifier
                             }
                             Column(Modifier.fillMaxWidth().then(action).then(emphasis).heightIn(min = if (dense && !added) 38.dp else 48.dp).padding(vertical = rowPadding)) {
-                                if (row.first && active) {
-                                    Text("Сейчас · до конца " + durationLabel(slot!!.end-minute!!), style = type.labelLarge, color = colors.onPrimaryContainer)
-                                    LinearProgressIndicator(progress = { slot.progress(minute) },modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-                                } else if (row.first && upcoming) {
-                                    Text("Через " + durationLabel(slot!!.start-minute!!),style = type.labelLarge,color = colors.primary)
-                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (!row.first) Spacer(Modifier.width((if (dense) 28.dp else 36.dp) * scale))
                                     else Surface(shape = CircleShape,
-                                        color = if (added) colors.tertiaryContainer else colors.surfaceContainerHigh) {
+                                        color = if (active) colors.surface else if (added) colors.tertiaryContainer else colors.surfaceContainerHigh) {
                                         Box(Modifier.size((if (dense) 28.dp else 36.dp) * scale), contentAlignment = Alignment.Center) {
+                                            if (active) {
+                                                val progress by animateFloatAsState(slot!!.progress(minute!!), label = "Ход пары")
+                                                CircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(),
+                                                    strokeWidth = 3.dp, trackColor = colors.surfaceContainerHighest)
+                                            }
                                             Text(number, style = type.titleMedium, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
-                                        val interval = slot?.text.orEmpty()
-                                        if (row.first && interval.isNotBlank()) Text(interval,
-                                            style = type.labelMedium, color = colors.primary)
+                                        if (row.first && slot != null) {
+                                            val left = if (active) " · ещё " + durationLabel(slot.end - minute!!) else ""
+                                            Text(slot.text + left, style = type.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                                color = when {
+                                                    active -> colors.onPrimaryContainer
+                                                    upcoming -> colors.primary
+                                                    else -> colors.onSurfaceVariant
+                                                })
+                                        }
                                         if (showChanges && number in pending && row.first)
                                             Text("Новое", color = colors.primary, style = type.labelLarge)
                                         if (added) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1311,4 +1312,26 @@ private fun pairEntry(lesson: JSONObject, number: String, base: JSONArray?): Pai
                 .filter(String::isNotBlank).joinToString("\n")
         }
     return PairEntry(lesson.getString("subject").pairWording(), details, room, added, before)
+}
+
+@Composable
+private fun PauseDivider(pause: PairPause?, dense: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    if (pause == null) {
+        HorizontalDivider(color = colors.outlineVariant)
+        return
+    }
+    val live = pause.remaining != null
+    val accent = if (live) colors.primary else colors.onSurfaceVariant
+    val rule = if (live) colors.primary.copy(alpha = 0.4f) else colors.outlineVariant.copy(alpha = 0.65f)
+    Row(Modifier.fillMaxWidth().padding(vertical = if (dense) 0.dp else 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider(Modifier.weight(1f),color = rule)
+        val label = pause.label
+        Text(label, modifier = Modifier.clearAndSetSemantics {
+            contentDescription = if (live || pause.window) label else "Перемена $label"
+        }, color = accent,style = if (live || pause.window) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        HorizontalDivider(Modifier.weight(1f),color = rule)
+    }
 }

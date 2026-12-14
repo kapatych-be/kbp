@@ -34,10 +34,28 @@ internal class Timeline(numbers: List<Int>, bells: List<Bell>, val minute: Int?)
         val prev = schedule.find { it.number == slots[i-1] } ?: return 0
         return (schedule.find { it.number == number }?.start ?: 0) - prev.end
     }
+    fun pauseBefore(number: Int): PairPause? {
+        val duration = gap(number)
+        if (duration <= 0) return null
+        val previous = slots[slots.indexOf(number) - 1]
+        val remaining = if (inBreak && next?.number == number) next.start - requireNotNull(minute) else null
+        return PairPause(duration, number > previous + 1, remaining)
+    }
     fun summary(today: Boolean): String {
         if (!complete) return pairCount(slots.size)
         val first = schedule.first().text.substringBefore('–')
         val last = schedule.last().text.substringAfter('–')
         return (if (today) "Сегодня " else "") + pairCount(slots.size) + " · $first–$last"
+    }
+}
+
+internal data class PairPause(val duration: Int, val window: Boolean, val remaining: Int?) {
+    val label: String get() {
+        val kind = if (window) "Окно" else "Перемена"
+        return when {
+            remaining != null -> "$kind · осталось ${durationLabel(remaining)}"
+            window -> "$kind · ${durationLabel(duration)}"
+            else -> durationLabel(duration)
+        }
     }
 }

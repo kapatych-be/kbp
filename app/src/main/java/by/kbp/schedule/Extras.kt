@@ -1,6 +1,7 @@
 package by.kbp.schedule
 
 import android.appwidget.AppWidgetManager
+import kotlinx.coroutines.launch
 import android.content.ComponentName
 import android.content.SharedPreferences
 import android.content.Context
@@ -52,14 +53,23 @@ internal fun Context.scheduleColors(dark: Boolean, dynamic: Boolean = schedulePr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SettingsSheet(title: String, close: () -> Unit, dismissIcon: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+internal fun SettingsSheet(title: String, close: () -> Unit, dismissIcon: Boolean = false, compactTitle: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(onDismissRequest = close, sheetState = sheet,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                if (dismissIcon) FilledTonalIconButton(onClick = close) { Glyph("Закрыть",4,20) }
+                Text(title, Modifier.weight(1f), style = if (compactTitle) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                    color = if (compactTitle) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontWeight = if (compactTitle) FontWeight.Medium else FontWeight.Bold)
+                if (dismissIcon) IconButton(onClick = {
+                    scope.launch {
+                        sheet.hide()
+                        if (!sheet.isVisible) close()
+                    }
+                }) { Glyph("Закрыть",4,20) }
             }
             content()
             Spacer(Modifier.height(6.dp))

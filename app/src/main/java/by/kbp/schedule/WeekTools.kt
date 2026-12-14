@@ -1,6 +1,8 @@
 package by.kbp.schedule
 
 import androidx.compose.material3.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -53,16 +55,66 @@ internal fun differencesForDay(rows: List<PairRow>, backup: RaspData, date: Loca
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PairSheet(row: PairRow, info: FullInfo?, interval: String?, close: () -> Unit) {
+internal fun PairSheet(row: PairRow, info: FullInfo?, interval: String?, date: LocalDate?, close: () -> Unit) {
     val entry = row.entry
-    SettingsSheet("${row.number}-я пара" + (interval?.let { " · $it" } ?: ""),close,dismissIcon = true) {
-        Text(info?.name ?: entry.subject,style = MaterialTheme.typography.titleLarge)
-        val teacher = info?.teacher?.takeIf { it.isNotBlank() } ?: entry.details.split(" · ").filterNot { it == entry.room }.joinToString(" · ")
-        if (teacher.isNotBlank()) Text(teacher)
-        if (entry.room.isNotBlank()) Text("Аудитория ${entry.room}",color = MaterialTheme.colorScheme.primary)
-        if (entry.added) Text(if (entry.before.isBlank()) "Дополнительная пара" else "Было · ${entry.before}")
-        Spacer(Modifier.height(8.dp))
+    val cancelled = entry.subject.cancelled()
+    val subject = if (cancelled) "Пара снята" else info?.name?.takeIf { it.isNotBlank() } ?: entry.subject
+    val teacher = info?.teacher?.takeIf { it.isNotBlank() }
+        ?: entry.details.split(" · ").filterNot { it == entry.room }.joinToString(" · ").spaceInitials()
+    val day = date?.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM",java.util.Locale.forLanguageTag("ru")))
+    val title = listOfNotNull("${row.number}-я пара",day).joinToString(" · ")
+    val status = when {
+        cancelled -> null
+        !entry.added -> null
+        entry.before.isBlank() -> "Дополнительная пара"
+        else -> "Замена"
+    }
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val context = LocalContext.current
+    SettingsSheet(title,close,dismissIcon = true, compactTitle = true) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (status != null) Text(status,style = type.labelLarge,color = colors.tertiary)
+            Text(subject,style = type.headlineSmall,fontWeight = FontWeight.Bold,
+                color = if (cancelled) colors.error else colors.onSurface)
+            if (!cancelled && teacher.isNotBlank()) Text(teacher,style = type.bodyLarge,color = colors.onSurfaceVariant)
+        }
+        if (!cancelled && (!interval.isNullOrBlank() || entry.room.isNotBlank())) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!interval.isNullOrBlank()) PairFact("Время",interval,Modifier.weight(1.45f),false)
+                if (entry.room.isNotBlank()) PairFact("Аудитория",entry.room,Modifier.weight(1f),true)
+            }
+        }
+        if ((entry.added || cancelled) && entry.before.isNotBlank()) {
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("По исходному расписанию",style = type.labelLarge,color = colors.onSurfaceVariant)
+                Text(entry.before.pairWording().spaceInitials(),style = type.bodyMedium)
+            }
+        }
+        FilledTonalButton(onClick = {
+            val text = listOfNotNull(title,status,subject,teacher.takeUnless { cancelled || it.isBlank() },
+                interval?.takeUnless { cancelled || it.isBlank() },
+                entry.room.takeUnless { cancelled || it.isBlank() }?.let { "Аудитория $it" }).joinToString("\n")
+            context.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("Пара",text))
+            if (android.os.Build.VERSION.SDK_INT < 33)
+                android.widget.Toast.makeText(context,"Скопировано",android.widget.Toast.LENGTH_SHORT).show()
+        },modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Скопировать сведения") }
+    }
+}
+
+@Composable
+private fun PairFact(label: String, value: String, modifier: Modifier, accent: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier,shape = MaterialTheme.shapes.large,
+        color = if (accent) colors.primaryContainer else colors.surfaceContainerHigh) {
+        Column(Modifier.padding(14.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label,style = MaterialTheme.typography.labelMedium)
+            Text(value,style = MaterialTheme.typography.titleLarge,fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
